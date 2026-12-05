@@ -31,25 +31,49 @@ function Get-SteamBuildId([string]$GameDir) {
     return $build
 }
 
+# Steam's view of the install from appmanifest_3985030.acf. StateFlags: 4 = installed, 2 = update queued;
+# 256/1024/1048576/2097152/4194304 = update running/started/downloading/staging/committing (during the
+# commit phase the install folder holds a mix of old and new files).
+$script:SteamBusyFlags = 256 -bor 1024 -bor 1048576 -bor 2097152 -bor 4194304
+function Get-SteamAppState([string]$GameDir) {
+    $steamapps = Split-Path -Parent (Split-Path -Parent $GameDir)
+    $acf = Join-Path $steamapps "appmanifest_$script:AppId.acf"
+    if (-not (Test-Path $acf)) { return $null }
+    $t = Get-Content $acf -Raw
+    $v = { param($k) [regex]::Match($t, "`"$k`"\s+`"([^`"]*)`"").Groups[1].Value }
+    $n = { param($k) $x = & $v $k; if ($x) { [long]$x } else { 0L } }
+    [pscustomobject]@{
+        isSteamInstall  = (Split-Path -Leaf $GameDir) -eq (& $v 'installdir')
+        buildid         = & $v 'buildid'
+        target          = & $v 'TargetBuildID'
+        flags           = & $n 'StateFlags'
+        bytesToDownload = & $n 'BytesToDownload'; bytesDownloaded = & $n 'BytesDownloaded'
+        bytesToStage    = & $n 'BytesToStage';    bytesStaged     = & $n 'BytesStaged'
+    }
+}
+
 function Get-GameInfo([string]$GameDir) {
     $data = Join-Path $GameDir 'Air Defender_Data'
     $dll = Join-Path $data 'Managed\AirDefender.dll'
-    if (-not (Test-Path $dll)) { throw "No Air Defender_Data\Managed\AirDefender.dll in $GameDir" }
+    if (-not (Test-Path $data)) { throw "No Air Defender_Data in $GameDir (exe/data folder renamed?)" }
+    $hasDll = Test-Path $dll   # false on an IL2CPP build: check-game-update.ps1 reports BLOCKER
     $boot = Join-Path $data 'boot.config'
     $sw = Join-Path $data 'Plugins\Steamworks.NET.txt'
     $bep = Join-Path $GameDir 'BepInEx\core\BepInEx.dll'
     $player = Join-Path $GameDir 'UnityPlayer.dll'
-    $hash = (Get-FileHash $dll).Hash
+    $hash = if ($hasDll) { (Get-FileHash $dll).Hash } else { $null }
     [ordered]@{
         gameDir       = $GameDir
-        buildid       = Get-SteamBuildId $GameDir
+        buildid       = if ($hasDll) { Get-SteamBuildId $GameDir } else { $null }
         dllSha256     = $hash
+        gameAssemblies = @(Get-ChildItem (Join-Path $data 'Managed') -Filter 'AirDefender*.dll' -ErrorAction SilentlyContinue | ForEach-Object Name | Sort-Object)
         unity         = if (Test-Path $player) { (Get-Item $player).VersionInfo.ProductVersion } else { $null }
         mono          = Test-Path (Join-Path $GameDir 'MonoBleedingEdge')
         il2cpp        = (Test-Path (Join-Path $GameDir 'GameAssembly.dll')) -or (Test-Path (Join-Path $data 'il2cpp_data'))
         bootBuildGuid = if (Test-Path $boot) { ([regex]::Match((Get-Content $boot -Raw), 'build-guid=(\w+)')).Groups[1].Value } else { $null }
         steamworks    = if (Test-Path $sw) { ((Get-Content $sw) -match '^Steam' -join '; ') } else { $null }
         bepinex       = if (Test-Path $bep) { (Get-Item $bep).VersionInfo.FileVersion } else { $null }
+        ilspy         = if (Get-Command ilspycmd -ErrorAction SilentlyContinue) { ((ilspycmd --version 2>$null | Select-Object -First 1) -replace '^ilspycmd:\s*', '').Trim() } else { $null }
     }
 }
 

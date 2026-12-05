@@ -70,6 +70,11 @@ namespace AirDefenderCoop.Replication
                 postfix: new HarmonyMethod(typeof(PresentationSync), nameof(AfterFriendlyLossMusic)));
             h.Patch(AccessTools.Method(typeof(GameplayMusicCues), nameof(GameplayMusicCues.NotifyEasPlayed)),
                 postfix: new HarmonyMethod(typeof(PresentationSync), nameof(AfterEasMusic)));
+            // 27172987 cues, triggered by gated simulation (CriticalRaidOrchestrator, StrategicWeaponsHotCoordinator).
+            h.Patch(AccessTools.Method(typeof(GameplayMusicCues), nameof(GameplayMusicCues.NotifyAllClear)),
+                postfix: new HarmonyMethod(typeof(PresentationSync), nameof(AfterAllClearMusic)));
+            h.Patch(AccessTools.Method(typeof(GameplayMusicCues), nameof(GameplayMusicCues.NotifyStrategicThreatImminent)),
+                postfix: new HarmonyMethod(typeof(PresentationSync), nameof(AfterStrategicThreatMusic)));
         }
 
         private static bool HostForwarding => CoopSession.IsHost && CoopSession.Connected && Bootstrap.WorldSync.PartnerWorldReady;
@@ -152,6 +157,9 @@ namespace AirDefenderCoop.Replication
         private static void AfterAsmaPost(AsmaMessage m)
         {
             if (m == null || !HostForwarding || m.category == AsmaMessageCategory.Coaching || m.devOnly) return;
+            // 27172987: StartPostNow returns early for suppressed messages and rejected INTREPs; the
+            // postfix still runs, so only forward what the host's console really shows.
+            if (AsmaService._impl is AsmaServiceImpl hostImpl && hostImpl.messages.LastIndexOf(m) < 0) return;
             AsmaForwarded++;
             CoopSession.Send(MsgType.GameEvent, w =>
             {
@@ -166,7 +174,16 @@ namespace AirDefenderCoop.Replication
                 w.Bool(m.requiresAcknowledge);
                 w.Bool(m.teletype);
                 w.U16((ushort)m.options.Count);
-                foreach (var o in m.options) { w.Str(o.label); w.I32((int)o.hotkey); w.Bool(o.isDefault); }
+                foreach (var o in m.options) { w.Str(o.label); w.I32((int)o.hotkey); w.Bool(o.isDefault); w.Str(LocalOptionAction(o)); }
+                // 0.9.0 INTREP: the proposal puts the message in the INTREP journal (ASMA filter panel tab)
+                // and keeps it out of the news ticker.
+                var p = m.intrepProposal;
+                w.Bool(p != null);
+                if (p != null)
+                {
+                    w.Str(p.WatchId); w.Str(p.ReportId); w.Str(p.RevisionId); w.Str(p.PreviousRevisionId ?? ""); w.Str(p.TemplateId);
+                    w.I32((int)p.Facts); w.Bool(p.SourceAsAtUtcTicks.HasValue); w.I64(p.SourceAsAtUtcTicks ?? 0L); w.Bool(p.Retracted);
+                }
             });
         }
 
@@ -190,15 +207,63 @@ namespace AirDefenderCoop.Replication
             {
                 int index = i;
                 var o = new AsmaOption { label = r.Str(), hotkey = (KeyCode)r.I32(), isDefault = r.Bool() };
-                o.onSelected = () => CommandRouter.Route("AsmaOption", w => { w.Str(hostId); w.I32(index); });
+                string local = r.Str();
+                o.onSelected = local.Length > 0
+                    ? (Action)(() => RunLocalOption(local))
+                    : () => CommandRouter.Route("AsmaOption", w => { w.Str(hostId); w.I32(index); });
                 m.options.Add(o);
+            }
+            if (r.Bool())
+            {
+                string watch = r.Str(), report = r.Str(), rev = r.Str(), prev = r.Str(), tpl = r.Str();
+                int facts = r.I32(); bool hasAsAt = r.Bool(); long asAt = r.I64(); bool retracted = r.Bool();
+                // The world join gives the client the host's journal (same WatchId); otherwise post it as plain text.
+                if (AsmaService.GetIntrepJournal()?.WatchId == watch)
+                    try { m.intrepProposal = new IntrepProposal(watch, report, rev, tpl, (IntrepFacts)facts, hasAsAt ? asAt : (long?)null, prev, retracted); }
+                    catch (ArgumentException) { }
             }
             string key = AsmaKey(m);
             if (Seen(RecentLocal, key)) { Deduped++; return; }
             Mark(RecentRemote, key);
             _applyingRemote = true;
-            try { ClientGate.AllowLocalAction(() => AsmaService.Post(m)); }
+            try
+            {
+                ClientGate.AllowLocalAction(() => AsmaService.Post(m));
+                // The client's journal refused the INTREP: still show the text, as before 0.9.
+                if (m.intrepProposal != null && AsmaService._impl is AsmaServiceImpl ci && ci.messages.LastIndexOf(m) < 0)
+                {
+                    m.intrepProposal = null;
+                    ClientGate.AllowLocalAction(() => AsmaService.Post(m));
+                }
+            }
             finally { _applyingRemote = false; }
+        }
+
+        /// <summary>
+        /// Host: options that only open UI must open on the clicking player's screen, not the host's.
+        /// 27172987: the weather "DIVERT" option (WeatherRadioService.DivertOption) opens the
+        /// alternate-recovery chooser for its lead interceptor; the chooser's commit is routed.
+        /// </summary>
+        private static string LocalOptionAction(AsmaOption o)
+        {
+            try
+            {
+                var d = o.onSelected;
+                if (d?.Target == null || d.Method.DeclaringType?.DeclaringType != typeof(AirDefender.Weather.WeatherRadioService)) return "";
+                var f = AccessTools.Field(d.Target.GetType(), "lead");
+                if (f?.GetValue(d.Target) is QRAInterceptorMover lead && lead != null) return "divert:" + lead.ContactId;
+            }
+            catch (Exception e) { CoopLog.Debug("local ASMA option: " + e.Message); }
+            return "";
+        }
+
+        private static void RunLocalOption(string action)
+        {
+            if (!action.StartsWith("divert:", StringComparison.Ordinal)) return;
+            string id = action.Substring(7);
+            if (ContactRegistry.TryGetContact(id, out var c) && c is QRAInterceptorMover lead && lead != null)
+                ClientGate.AllowLocalAction(() => AssetAllocationPanel.ShowAlternateRtbChooser(lead));
+            else AlertOverlay.Show("DIVERT is not available for this aircraft.", 2.5f);
         }
 
         /// <summary>Host: the partner pressed a button on one of our ASMA messages.</summary>
@@ -400,7 +465,10 @@ namespace AirDefenderCoop.Replication
         // ---------------------------------------------------------------- music cues
 
         // GameplayMusicCues runs on every peer; only the host's simulation tells it what happened.
-        private enum Cue : byte { FriendlyLoss = 1, Eas = 2 }
+        private enum Cue : byte { FriendlyLoss = 1, Eas = 2, AllClear = 3, StrategicThreat = 4 }
+
+        private static void AfterAllClearMusic() => SendCue(Cue.AllClear, 0f);
+        private static void AfterStrategicThreatMusic() => SendCue(Cue.StrategicThreat, 0f);
 
         private static void AfterFriendlyLossMusic() => SendCue(Cue.FriendlyLoss, 0f);
         private static void AfterEasMusic(float easClipSeconds) => SendCue(Cue.Eas, easClipSeconds);
@@ -423,6 +491,8 @@ namespace AirDefenderCoop.Replication
                 {
                     if (cue == Cue.FriendlyLoss) GameplayMusicCues.NotifyFriendlyShotDown();
                     else if (cue == Cue.Eas) GameplayMusicCues.NotifyEasPlayed(seconds);
+                    else if (cue == Cue.AllClear) GameplayMusicCues.NotifyAllClear();
+                    else if (cue == Cue.StrategicThreat) GameplayMusicCues.NotifyStrategicThreatImminent();
                 });
             }
             finally { _applyingRemote = false; }

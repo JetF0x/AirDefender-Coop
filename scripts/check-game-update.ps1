@@ -12,14 +12,18 @@ param(
     [switch]$Logs,
     [string]$LogDir,            # for -Logs; default = this repo's game copy's BepInEx folder
     [switch]$Full,              # run every step even when AirDefender.dll is unchanged
-    [switch]$SkipDecompile
+    [switch]$SkipDecompile,
+    [switch]$Force              # run even while Steam is still downloading/committing the update
 )
 . (Join-Path $PSScriptRoot 'GameUpdate.Common.ps1')
 $oldGame = Split-Path -Parent $CoopRoot
 
 if (-not $Baseline) {
+    # Newest snapshot by env.json snapshotUtc (folder mtimes change whenever anything inside changes).
     $Baseline = Get-ChildItem (Join-Path $CoopRoot '_baseline') -Directory -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+        Where-Object { Test-Path (Join-Path $_.FullName 'env.json') } |
+        Sort-Object { "$((Get-Content (Join-Path $_.FullName 'env.json') -Raw | ConvertFrom-Json).snapshotUtc)" } -Descending |
+        Select-Object -First 1 -ExpandProperty FullName
     if (-not $Baseline) { throw 'No baseline found. Run scripts/snapshot-game-baseline.ps1 on the working build first.' }
 }
 $base = Get-Content (Join-Path $Baseline 'env.json') -Raw | ConvertFrom-Json
@@ -96,19 +100,38 @@ if ($Logs) {
 if (-not $NewGameDir) { $NewGameDir = Join-Path (Split-Path -Parent $oldGame) 'Air Defender' }
 $NewGameDir = (Get-Item -LiteralPath $NewGameDir).FullName  # long path; 8.3 short names would garble manifest keys
 $new = Get-GameInfo $NewGameDir
-$id = if ($new.buildid) { $new.buildid } else {
-    # The Steam install itself: read its own manifest.
-    $acf = Join-Path (Split-Path -Parent (Split-Path -Parent $NewGameDir)) "appmanifest_$AppId.acf"
-    $b = if (Test-Path $acf) { [regex]::Match((Get-Content $acf -Raw), '"buildid"\s+"(\d+)"').Groups[1].Value }
-    if ($b -and (Split-Path -Leaf $NewGameDir) -eq [regex]::Match((Get-Content $acf -Raw), '"installdir"\s+"([^"]+)"').Groups[1].Value) { $b }
-    else { 'sha-' + $new.dllSha256.Substring(0, 12).ToLower() }
+# Steam's own state: refuse to compare a half-replaced install, and say when an update is still queued.
+$st = Get-SteamAppState $NewGameDir
+$queued = $st -and $st.isSteamInstall -and $st.target -and $st.target -ne '0' -and $st.target -ne $st.buildid
+if ($st -and $st.isSteamInstall -and ($st.flags -band $SteamBusyFlags) -and -not $Force) {
+    throw "Steam is still updating Air Defender (StateFlags $($st.flags), downloaded $($st.bytesDownloaded)/$($st.bytesToDownload), staged $($st.bytesStaged)/$($st.bytesToStage)). The install may hold a mix of old and new files. Wait until Steam shows it as up to date, or pass -Force."
 }
+if ($queued) { Write-Warning "Steam has build $($st.target) queued but has not installed it; this install is still $($st.buildid). This run checks the CURRENT files. Let Steam finish the update, then run again." }
+$id = if ($new.buildid) { $new.buildid }
+      elseif ($st -and $st.isSteamInstall -and $st.buildid -and -not $queued) { $st.buildid }
+      elseif ($new.dllSha256) { 'sha-' + $new.dllSha256.Substring(0, 12).ToLower() }
+      else { 'nodll-' + (Get-Date -Format 'yyyyMMddHHmm') }
 $out = Join-Path $CoopRoot "_update\$id"
 New-Item -ItemType Directory -Force $out | Out-Null
+# Never leave an earlier run's decomp-diff / build.log / lib next to this run's report.
+Get-ChildItem $out -Force | Remove-Item -Recurse -Force
 Write-Host "Old: baseline $($base.id) ($Baseline)`nNew: $id ($NewGameDir)`nOutput: $out"
 
 $findings = [System.Collections.Generic.List[object]]::new()
 function Add-Finding($sev, $area, $text, $look) { $findings.Add([pscustomobject]@{ Severity = $sev; Area = $area; Text = $text; Look = $look }) }
+if ($queued) { Add-Finding 'INFO' 'Steam' "Steam has build $($st.target) queued (StateFlags $($st.flags)); this report covers the files currently installed ($($st.buildid)). Re-run after Steam finishes the update." "appmanifest_$AppId.acf" }
+
+# IL2CPP / no managed game DLL: nothing below can run. Say so and stop.
+if ($new.il2cpp -or -not $new.dllSha256) {
+    $why = if ($new.il2cpp) { 'IL2CPP build (GameAssembly.dll / il2cpp_data present)' } else { 'Air Defender_Data\Managed\AirDefender.dll is missing' }
+    @("# Game update report: $($base.id) -> $id", '', '**Verdict: BLOCKER - the mod cannot work on this build without major changes**', '',
+      "- $why. Mono runtime folder present: $($new.mono).",
+      '- BepInEx 5 cannot load IL2CPP games. The mod would need BepInEx 6 (IL2CPP, Il2CppInterop) and a rewrite of every reflection and Harmony path. See UPDATE.md section 6.',
+      "- Managed AirDefender*.dll found: $(if ($new.gameAssemblies) { $new.gameAssemblies -join ', ' } else { 'none' })") |
+        Set-Content (Join-Path $out 'REPORT.md')
+    Write-Host "`nVerdict: BLOCKER ($why)`nReport: $(Join-Path $out 'REPORT.md')"
+    exit 2
+}
 
 # ---------------------------------------------------------------- 1. environment
 $old = $base.game
@@ -130,10 +153,29 @@ $changed = @($newManifest.Keys | Where-Object { $oldManifest.ContainsKey($_) -an
     ($added | ForEach-Object { "+ $_" }) + ($removed | ForEach-Object { "- $_" }) + ($changed | ForEach-Object { "* $_" }) |
     Set-Content (Join-Path $out 'manifest-diff.txt')
 $managedTouched = @($added + $removed + $changed | Where-Object { $_ -like 'Air Defender_Data\Managed\*' })
-$gameAsms = 'AirDefender.dll', 'AirDefender.Utils.dll', 'com.rlabrecque.steamworks.net.dll', 'Unity.InputSystem.dll', 'UnityEngine.CoreModule.dll', 'UnityEngine.IMGUIModule.dll'
+# Every Managed DLL the mod compiles against, read from the csproj.
+$gameAsms = @(Select-String (Join-Path (Get-ModSrc) 'AirDefender.Coop.csproj') -Pattern '\$\(ManagedDir\)\\([^"]+\.dll)' |
+    ForEach-Object { $_.Matches[0].Groups[1].Value }) + 'AirDefender.dll'
 foreach ($f in $managedTouched) {
     $n = Split-Path -Leaf $f
     if ($n -in $gameAsms -and $n -ne 'AirDefender.dll') { Add-Finding 'MEDIUM' 'Assemblies' "$f changed; the mod compiles against it (AirDefender.Coop.csproj). The compile check below covers it." 'AirDefender.Coop.csproj' }
+}
+# New or removed non-framework assemblies: game code may have moved out of AirDefender.dll, the only assembly
+# the publicizer, the fingerprint and the mod's runtime lookups (typeof(TrackManager).Assembly) look at.
+$fw = '^(System|Microsoft|Mono|Unity|UnityEngine|mscorlib|netstandard|nunit|Newtonsoft)\b'
+# A removed third-party library only matters if the mod referenced it (the compile check catches that), so it is INFO.
+$asmNote = 'If it holds game types, add it to AirDefender.Coop.csproj and check the runtime type lookups that use typeof(TrackManager).Assembly (SimulationGate, StateReplicator, ArgCodec, FieldCodec, CoopSession). RefDump already scans every AirDefender*.dll.'
+$removedLibs = @()
+foreach ($f in @($added + $removed | Where-Object { $_ -like 'Air Defender_Data\Managed\*.dll' })) {
+    $n = Split-Path -Leaf $f
+    if ($n -match $fw) { continue }
+    if ($f -in $added) { Add-Finding 'HIGH' 'Assemblies' "New assembly $n. $asmNote" 'AirDefender.Coop.csproj, UPDATE.md 5.0' }
+    elseif ($n -like 'AirDefender*') { Add-Finding 'HIGH' 'Assemblies' "Removed game assembly $n. $asmNote" 'AirDefender.Coop.csproj, UPDATE.md 5.0' }
+    else { $removedLibs += $n }
+}
+if ($removedLibs.Count) { Add-Finding 'INFO' 'Assemblies' "Removed third-party assemblies (the mod doesn't use them unless the compile fails): $($removedLibs -join ', ')" 'manifest-diff.txt' }
+foreach ($f in @($added + $removed + $changed | Where-Object { $_ -like 'MonoBleedingEdge\EmbedRuntime\mono-2.0-*.dll' })) {
+    Add-Finding 'HIGH' 'Engine' "$f changed. Doorstop / BepInEx 5.4.23.5 hook this runtime: the first launch must log 'Chainloader started'." 'UPDATE.md: Environment'
 }
 if ($managedTouched.Count) { Add-Finding 'INFO' 'Assemblies' "$($managedTouched.Count) file(s) in Managed added/removed/changed: $((($managedTouched | ForEach-Object { Split-Path -Leaf $_ }) | Select-Object -First 12) -join ', ')$(if ($managedTouched.Count -gt 12) { ', ...' })" 'manifest-diff.txt' }
 if ($dllSame -and ($added.Count + $removed.Count + $changed.Count)) {
@@ -141,7 +183,10 @@ if ($dllSame -and ($added.Count + $removed.Count + $changed.Count)) {
 }
 
 # ---------------------------------------------------------------- 2. references (RefDump old vs new, both against the current mod build)
-$runAll = $Full -or -not $dllSame
+# A Unity-only patch can leave AirDefender.dll byte-identical while UnityEngine/Steamworks change underneath,
+# so the compile runs whenever anything in Managed or the engine changed. The decompile needs a new game DLL.
+$runAll = $Full -or -not $dllSame -or $managedTouched.Count -gt 0 -or $old.unity -ne $new.unity
+$runDecompile = $Full -or -not $dllSame
 & (Join-Path $PSScriptRoot 'build.ps1') | Out-Null
 $oldDump = Join-Path $out 'refdump-old.txt'; $newDump = Join-Path $out 'refdump-new.txt'; $refDiff = Join-Path $out 'refdiff.md'
 Invoke-RefDump @('dump', (Join-Path $Baseline 'Managed\AirDefender.dll'), (Get-ModDll), (Get-ModSrc), $oldDump)
@@ -157,6 +202,22 @@ foreach ($a in ($alertBlock -split "`r?`n" | Where-Object { $_ })) { Add-Finding
 foreach ($r in $sectionRows | Where-Object { $_.Removed + $_.Added -gt 0 -and $_.Prio -le 3 }) {
     $sev = if ($r.Prio -le 1) { 'HIGH' } elseif ($r.Prio -eq 2) { 'MEDIUM' } else { 'LOW' }
     Add-Finding $sev "refdump:$($r.Section)" "$($r.Removed) line(s) removed / $($r.Added) added" $r.Look
+}
+# New things to review one by one (UPDATE.md section 4.1): simulation MonoBehaviours the gate doesn't know,
+# new IContact types (spawn/replication), new unrouted public service methods (player actions), types in
+# other game assemblies.
+$oldLines = [Collections.Generic.HashSet[string]]::new([string[]](Get-Content $oldDump))
+$candidates = @(Get-Content $newDump | Where-Object { -not $oldLines.Contains($_) -and (
+    $_ -match ' NOT gated( |$)' -or $_ -match '^AirDefender\.\S+ IContact( |$)' -or $_ -match '^service .* routed=no$' -or $_ -match '\[asm=') })
+$candGroups = [ordered]@{
+    'Simulation types not gated (Puppet/SimulationGate.cs)'     = @($candidates | Where-Object { $_ -match ' NOT gated( |$)' })
+    'New IContact types (Replication/SpawnCatalog.cs, EntityReplicator.cs)' = @($candidates | Where-Object { $_ -match ' IContact( |$)' })
+    'Unrouted public service methods (Commands/RouteList.cs)'   = @($candidates | Where-Object { $_ -match '^service ' })
+    'Types outside AirDefender.dll (UPDATE.md 5.0)'             = @($candidates | Where-Object { $_ -match '\[asm=' -and $_ -notmatch ' NOT gated( |$)| IContact( |$)' })
+}
+if ($candidates.Count) {
+    $candSummary = @(foreach ($g in $candGroups.GetEnumerator()) { '{0} x {1}' -f $g.Value.Count, $g.Key }) -join '; '
+    Add-Finding 'LOW' 'Candidates' "$($candidates.Count) new candidate line(s): $candSummary. Listed under 'New candidates'." 'UPDATE.md 4.1'
 }
 
 # ---------------------------------------------------------------- 3. compile against the new game
@@ -174,6 +235,8 @@ if ($runAll) {
     elseif (-not (Select-String $buildLog -Pattern 'Build succeeded' -Quiet)) { Add-Finding 'HIGH' 'Compile' 'Build did not succeed (no CS errors parsed; read build.log).' 'build.log' }
     else {
         Add-Finding 'INFO' 'Compile' 'The mod builds against the new game (0 errors).' 'build.log'
+        $obsolete = @(Select-String $buildLog -Pattern 'warning CS0618: (.*?)( \[.*\])?$' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
+        if ($obsolete.Count) { Add-Finding 'INFO' 'Compile' "$($obsolete.Count) obsolete-API warning(s), APIs a later engine may remove: $(($obsolete | Select-Object -First 3) -join '; ')" 'build.log' }
         # The old mod DLL binds the old signature; a clean rebuild re-binds it (e.g. a new optional parameter).
         foreach ($f in $findings | Where-Object { $_.Area -eq 'Reference' -and $_.Text -like 'MISSING(signature changed)*' }) {
             $f.Severity = 'MEDIUM'
@@ -185,17 +248,37 @@ if ($runAll) {
 # ---------------------------------------------------------------- 4. decompile + diff
 $decompStat = @()
 $touchedChanged = @()
-if ($runAll -and -not $SkipDecompile) {
-    if (-not (Get-Command ilspycmd -ErrorAction SilentlyContinue)) {
-        Add-Finding 'INFO' 'Decompile' 'ilspycmd not found; install with: dotnet tool install -g ilspycmd' ''
+if ($runDecompile -and -not $SkipDecompile) {
+    if (-not (Get-Command ilspycmd -ErrorAction SilentlyContinue) -or -not (Get-Command git -ErrorAction SilentlyContinue)) {
+        Add-Finding 'INFO' 'Decompile' 'ilspycmd or git not found (install ilspycmd with: dotnet tool install -g ilspycmd)' ''
     } else {
+        if ($old.ilspy -and $new.ilspy -and $old.ilspy -ne $new.ilspy) {
+            Add-Finding 'INFO' 'Decompile' "ilspycmd changed $($old.ilspy) -> $($new.ilspy): expect formatting noise in the diff. Delete the old decompile folder to re-decompile the baseline with the same version." ''
+        }
         $oldDec = if ($base.decompile -and (Test-Path $base.decompile)) { $base.decompile } else { Join-Path $CoopRoot "_decomp\AirDefender-$($base.id)" }
         $newDec = Join-Path $CoopRoot "_decomp\AirDefender-$id"
         foreach ($d in @(@($oldDec, (Join-Path $Baseline 'Managed')), @($newDec, (Join-Path $NewGameDir 'Air Defender_Data\Managed')))) {
             if (Test-Path $d[0]) { continue }
             Write-Host "Decompiling to $($d[0])..."
-            ilspycmd -p -o $d[0] -r $d[1] (Join-Path $d[1] 'AirDefender.dll') | Out-Null
-            if ($LASTEXITCODE) { throw "ilspycmd failed for $($d[0])" }
+            # Decompile into a .partial folder and rename it only when complete, so an interrupted
+            # run is never mistaken for a finished decompile.
+            $tmp = "$($d[0]).partial"
+            if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+            $ilLog = ilspycmd -p -o $tmp -r $d[1] (Join-Path $d[1] 'AirDefender.dll') 2>&1
+            if ($LASTEXITCODE) { $ilLog | Set-Content (Join-Path $out 'ilspy.log'); throw "ilspycmd failed for $($d[0]) (see ilspy.log)" }
+            Rename-Item $tmp (Split-Path -Leaf $d[0])
+        }
+        # The other game assemblies (AirDefender.Utils.dll holds TickManager's attributes, HudScaleService, ...)
+        # go into _asm\<name> inside each decompile, so the same git diff covers them.
+        foreach ($d in @(@($oldDec, (Join-Path $Baseline 'Managed')), @($newDec, (Join-Path $NewGameDir 'Air Defender_Data\Managed')))) {
+            foreach ($extra in @(Get-ChildItem $d[1] -Filter 'AirDefender*.dll' | Where-Object Name -ne 'AirDefender.dll')) {
+                $sub = Join-Path $d[0] "_asm\$($extra.BaseName)"
+                if (Test-Path $sub) { continue }
+                Write-Host "Decompiling $($extra.Name) to $sub..."
+                $ilLog = ilspycmd -p -o "$sub.partial" -r $d[1] $extra.FullName 2>&1
+                if ($LASTEXITCODE) { $ilLog | Set-Content (Join-Path $out "ilspy-$($extra.BaseName).log"); Add-Finding 'INFO' 'Decompile' "ilspycmd failed for $($extra.Name) (ilspy-$($extra.BaseName).log)" ''; continue }
+                Rename-Item "$sub.partial" (Split-Path -Leaf $sub)
+            }
         }
         Push-Location (Join-Path $CoopRoot '_decomp')
         try {
@@ -278,10 +361,22 @@ if ($touchedChanged.Count) {
     [void]$r.AppendLine()
 }
 
+if ($candidates.Count) {
+    [void]$r.AppendLine('## New candidates (gate, replicate or route?)').AppendLine()
+    [void]$r.AppendLine('Lines in the new reference dump that were not in the old one. Decide each with UPDATE.md section 4.1.').AppendLine()
+    foreach ($g in $candGroups.GetEnumerator()) {
+        if (-not $g.Value.Count) { continue }
+        [void]$r.AppendLine("### $($g.Key): $($g.Value.Count)").AppendLine().AppendLine('```')
+        $g.Value | Select-Object -First 80 | ForEach-Object { [void]$r.AppendLine($_) }
+        if ($g.Value.Count -gt 80) { [void]$r.AppendLine("... $($g.Value.Count - 80) more (refdump-new.txt)") }
+        [void]$r.AppendLine('```').AppendLine()
+    }
+}
+
 [void]$r.AppendLine('## Next steps').AppendLine()
 [void]$r.AppendLine('1. Fix compile errors (if any), then work through HIGH findings and the prio 1-2 refdiff sections, using UPDATE.md to map each to mod code.')
-[void]$r.AppendLine('2. Review prio 3 sections: new **NOT gated** sim-candidates, new **DROP** field-schema lines on replicated state, NotifyHit callers, new file/cloud writers.')
-[void]$r.AppendLine('3. Copy the new game files into the coop copy (UPDATE.md step 4), build, install, run-local-test with 1 and 3 clients, then `pwsh scripts/check-game-update.ps1 -Logs`.')
+[void]$r.AppendLine('2. Review prio 3 sections: new **NOT gated** sim-candidates, new **DROP** field-schema lines on replicated state, NotifyHit callers, new file/cloud writers, unrouted services, and the New candidates list (UPDATE.md section 4.1).')
+[void]$r.AppendLine('3. Copy the new game files into the coop copy (UPDATE.md section 3 step 6), build, run-local-test with 1 and 3 clients and the host-events pair, then `pwsh scripts/check-game-update.ps1 -Logs`.')
 [void]$r.AppendLine('4. Bump versions, package, then `pwsh scripts/snapshot-game-baseline.ps1` to make this build the new baseline.')
 $report = Join-Path $out 'REPORT.md'
 $r.ToString() | Set-Content $report

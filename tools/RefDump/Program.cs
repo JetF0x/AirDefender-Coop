@@ -18,6 +18,11 @@ return 1;
 static class Dump
 {
     static ModuleDefinition _game;
+    // _game first, then every other AirDefender*.dll next to it (e.g. AirDefender.Utils.dll). Game code can
+    // move between these; the mod's runtime lookups only see the main one (typeof(TrackManager).Assembly).
+    static List<ModuleDefinition> _modules;
+    static HashSet<string> _gameAsmNames;
+    static IEnumerable<TypeDefinition> GameTypes() => _modules.SelectMany(m => m.GetTypes());
     static readonly Dictionary<string, TypeDefinition> ByFullName = new(StringComparer.Ordinal);
     static readonly Dictionary<string, List<TypeDefinition>> ByShortName = new(StringComparer.Ordinal);
     static readonly SortedDictionary<string, SortedSet<string>> Out = new(StringComparer.Ordinal);
@@ -35,7 +40,12 @@ static class Dump
         resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(gamePath)));
         var rp = new ReaderParameters { AssemblyResolver = resolver };
         _game = ModuleDefinition.ReadModule(gamePath, rp);
-        foreach (var t in _game.GetTypes())
+        _modules = new List<ModuleDefinition> { _game };
+        foreach (var p in Directory.GetFiles(Path.GetDirectoryName(Path.GetFullPath(gamePath)), "AirDefender*.dll").OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            if (!string.Equals(Path.GetFullPath(p), Path.GetFullPath(gamePath), StringComparison.OrdinalIgnoreCase))
+                _modules.Add(ModuleDefinition.ReadModule(p, rp));
+        _gameAsmNames = _modules.Select(m => m.Assembly.Name.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var t in GameTypes())
         {
             ByFullName[t.FullName] = t;
             if (!ByShortName.TryGetValue(t.Name, out var l)) ByShortName[t.Name] = l = new List<TypeDefinition>();
@@ -44,21 +54,26 @@ static class Dump
         var src = new Source(srcDir);
 
         Line("asm", $"fingerprint {_game.Mvid.ToString("N").Substring(0, 12)}");
-        Line("asm", $"types {_game.Types.Count} (all incl. nested {ByFullName.Count})");
+        Line("asm", $"types {_game.Types.Count} (all incl. nested {_game.GetTypes().Count()})");
+        foreach (var m in _modules.Skip(1)) Line("asm", $"other game assembly {m.Assembly.Name.Name}: {m.Types.Count} types (scanned by RefDump; NOT seen by the mod's typeof(TrackManager).Assembly lookups)");
 
         var modResolver = new DefaultAssemblyResolver();
         modResolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(modPath)));
         var mod = ModuleDefinition.ReadModule(modPath, new ReaderParameters { AssemblyResolver = modResolver });
         CompileRefs(mod);
         NamedTargets(src);
+        PinnedOverloads(src);
         StringRefs(src);
+        GameStringRefs();
         ScoringGuards();
         SimCandidates(src);
         MonoBehaviours();
         FieldSchemas(src);
         Save(src);
+        MirrorSchemas();
         IlHashes(src);
         Callers();
+        Services(src);
         Surface();
 
         var sb = new StringBuilder();
@@ -111,7 +126,7 @@ static class Dump
     }
 
     static bool IsMonoBehaviour(TypeDefinition t) => DerivesFrom(t, "UnityEngine.MonoBehaviour");
-    static bool IsGameType(TypeReference r) => RootScope(r) == _game.Assembly.Name.Name || r.Module == _game && r is TypeDefinition;
+    static bool IsGameType(TypeReference r) => _gameAsmNames.Contains(RootScope(r)) || _modules.Contains(r.Module) && r is TypeDefinition;
 
     static string RootScope(TypeReference r)
     {
@@ -142,7 +157,7 @@ static class Dump
         _ => o.ToString(),
     };
 
-    static IEnumerable<MethodDefinition> AllMethods() => _game.GetTypes().SelectMany(t => t.Methods);
+    static IEnumerable<MethodDefinition> AllMethods() => GameTypes().SelectMany(t => t.Methods);
 
     // ------------------------------------------------------------------ [compile-refs]
 
@@ -153,6 +168,10 @@ static class Dump
         void Use(MemberReference r, TypeDefinition modType)
         {
             if (r == null) return;
+            // Types used only as generic arguments (AddComponent<EnemyMarker>, List<RadioChannel>) are references too.
+            if (r is GenericInstanceMethod gm) foreach (var ga in gm.GenericArguments) Use(ga, modType);
+            if (r is GenericInstanceType gt) foreach (var ga in gt.GenericArguments) Use(ga, modType);
+            if (r is MemberReference { DeclaringType: GenericInstanceType dgt } && r is not TypeReference) foreach (var ga in dgt.GenericArguments) Use(ga, modType);
             while (modType.DeclaringType != null) modType = modType.DeclaringType;
             string key = Key(r);
             if (key == null) return;
@@ -194,18 +213,18 @@ static class Dump
             case TypeSpecification ts: return Key(ts.ElementType);
             case GenericParameter: return null;
             case TypeReference tr:
-                if (RootScope(tr) != _game.Assembly.Name.Name) return null;
+                if (!_gameAsmNames.Contains(RootScope(tr))) return null;
                 return Remember("type " + tr.FullName, tr);
             case MethodReference mr:
             {
                 var dt = mr.DeclaringType is GenericInstanceType git ? git.ElementType : mr.DeclaringType;
-                if (dt is ArrayType || RootScope(dt) != _game.Assembly.Name.Name) return null;
+                if (dt is ArrayType || !_gameAsmNames.Contains(RootScope(dt))) return null;
                 return Remember("method " + mr.ReturnType.FullName + " " + dt.FullName + "::" + mr.Name + "(" + string.Join(",", mr.Parameters.Select(p => p.ParameterType.FullName)) + ")", mr);
             }
             case FieldReference fr:
             {
                 var dt = fr.DeclaringType is GenericInstanceType git ? git.ElementType : fr.DeclaringType;
-                if (RootScope(dt) != _game.Assembly.Name.Name) return null;
+                if (!_gameAsmNames.Contains(RootScope(dt))) return null;
                 return Remember("field " + fr.FieldType.FullName + " " + dt.FullName + "::" + fr.Name, fr);
             }
         }
@@ -213,6 +232,10 @@ static class Dump
     }
 
     static string Remember(string key, MemberReference r) { KeyedRefs[key] = r; return key; }
+
+    // The mod was built against the type in one assembly but the new build has it in another: a TypeLoadException at runtime.
+    static string Moved(TypeReference r, TypeDefinition td) =>
+        RootScope(r) == td.Module.Assembly.Name.Name ? null : $"MISSING(type moved to {td.Module.Assembly.Name.Name})";
 
     static string Resolve(string key)
     {
@@ -224,7 +247,7 @@ static class Dump
                 var td = ByFullName.GetValueOrDefault(tr.FullName);
                 if (td == null) return "MISSING";
                 Touched.Add(td);
-                return "OK";
+                return Moved(tr, td) ?? "OK";
             }
             case MethodReference mr:
             {
@@ -232,6 +255,7 @@ static class Dump
                 var td = ByFullName.GetValueOrDefault(dt.FullName);
                 if (td == null) return "MISSING(type)";
                 Touched.Add(td);
+                if (Moved(dt, td) is string mv) return mv;
                 var sig = string.Join(",", mr.Parameters.Select(p => p.ParameterType.FullName));
                 bool ok = td.Methods.Any(m => m.Name == mr.Name && m.ReturnType.FullName == mr.ReturnType.FullName &&
                                               string.Join(",", m.Parameters.Select(p => p.ParameterType.FullName)) == sig);
@@ -244,6 +268,7 @@ static class Dump
                 var td = ByFullName.GetValueOrDefault(dt.FullName);
                 if (td == null) return "MISSING(type)";
                 Touched.Add(td);
+                if (Moved(dt, td) is string mv) return mv;
                 var f = td.Fields.FirstOrDefault(x => x.Name == fr.Name);
                 if (f == null) return "MISSING";
                 return f.FieldType.FullName == fr.FieldType.FullName ? "OK" : "MISSING(type changed to " + f.FieldType.FullName + ")";
@@ -284,6 +309,57 @@ static class Dump
             else if (prop != null) Line("named-targets", $"{head} property :: {prop.PropertyType.FullName}{from}");
             else if (nested != null) Line("named-targets", $"{head} nested type{from}");
             else Line("named-targets", $"{head} MISSING{from}");
+        }
+    }
+
+    // ------------------------------------------------------------------ [named-targets] pinned overloads
+    // Lookups pinned to exact parameter types: AccessTools.Method(typeof(X), nameof(X.M), new[] { typeof(A), ... })
+    // and MethodRouter.Add(h, t, nameof(X.M), new[] { ... } | Type.EmptyTypes). The game's favourite change is an
+    // appended optional parameter, which still compiles but makes these lookups return null at runtime:
+    // PresentationSync then throws ("Patching failed - co-op disabled") and a route goes dead.
+    static readonly Dictionary<string, string> CsAlias = new(StringComparer.Ordinal)
+    {
+        ["string"] = "String", ["float"] = "Single", ["double"] = "Double", ["int"] = "Int32", ["long"] = "Int64",
+        ["bool"] = "Boolean", ["byte"] = "Byte", ["short"] = "Int16", ["uint"] = "UInt32", ["object"] = "Object",
+    };
+
+    static string NormCs(string t, bool byRef)
+    {
+        bool nullable = t.EndsWith("?");
+        t = t.TrimEnd('?');
+        t = t.Substring(t.LastIndexOf('.') + 1);
+        t = CsAlias.GetValueOrDefault(t, t);
+        if (nullable) t = "Nullable`1<" + t + ">";
+        return byRef ? t + "&" : t;
+    }
+
+    static string NormCecil(TypeReference t) => t switch
+    {
+        ByReferenceType br => NormCecil(br.ElementType) + "&",
+        GenericInstanceType g when g.ElementType.Name == "Nullable`1" => "Nullable`1<" + NormCecil(g.GenericArguments[0]) + ">",
+        _ => t.Name,
+    };
+
+    static void PinnedOverloads(Source src)
+    {
+        var rx = new Regex(@"nameof\((\w+)\.(\w+)\)\s*,\s*(new\s*\[\]\s*\{(?<args>[^}]*)\}|(System\.)?Type\.EmptyTypes)", RegexOptions.Singleline);
+        foreach (var (file, text) in src.Files)
+        {
+            if (file.StartsWith("AutoTest", StringComparison.Ordinal)) continue;
+            foreach (Match m in rx.Matches(text))
+            {
+                var t = FindType(m.Groups[1].Value);
+                if (t == null) continue;   // Unity / BCL targets (PlayerPrefs, Resources) are not game code
+                var want = Regex.Matches(m.Groups["args"].Value, @"typeof\(([\w.?]+)\)(\.MakeByRefType\(\))?")
+                    .Select(a => NormCs(a.Groups[1].Value, a.Groups[2].Success)).ToList();
+                string sig = string.Join(",", want);
+                var all = t.Methods.Where(x => x.Name == m.Groups[2].Value).ToList();
+                bool ok = all.Any(x => string.Join(",", x.Parameters.Select(p => NormCecil(p.ParameterType))) == sig);
+                string have = string.Join(" | ", all.Select(x => "(" + string.Join(",", x.Parameters.Select(p => NormCecil(p.ParameterType))) + ")"));
+                Line("named-targets", ok
+                    ? $"pinned {t.Name}.{m.Groups[2].Value}({sig}) OK  <- {file}"
+                    : $"pinned {t.Name}.{m.Groups[2].Value}({sig}) MISSING (game has: {(all.Count == 0 ? "no such method" : have)}) <- {file}");
+            }
         }
     }
 
@@ -358,6 +434,33 @@ static class Dump
 
     // ------------------------------------------------------------------ [scoring-guards]
 
+    // String literals the mod copies from game code. "used by game in: NOWHERE" means the game stopped using it.
+    static readonly (string value, string why)[] GameStrings =
+    {
+        ("Z", "ReplicationPatches.HostIdentify skips PropagateIdentifierAcrossWave for zombie (copy of IdBarUI.OnIdButtonClicked)"),
+        ("TRG ", "AutoTest.Events client-events finds the TRG radio channel by this label prefix"),
+        ("STATIONED", "SpawnCatalog Stationed mission default"),
+        ("PARKED_ASSET", "SpawnCatalog parked-asset ManifestTag default"),
+        ("TRISTAR_K1", "SpawnCatalog parked tanker model default"),
+        ("AWACS", "SpawnCatalog AWACS ManifestTag asset type"),
+        ("Nimrod", "SpawnCatalog Nimrod ManifestTag asset type"),
+        ("HMS Unknown", "SpawnCatalog Trident launcher default"),
+        ("SUB_UNKNOWN", "SpawnCatalog Trident launcher default"),
+        ("AAM", "SpawnCatalog missile type"),
+        ("AGM", "SpawnCatalog missile type"),
+        ("Trident", "SpawnCatalog missile type"),
+    };
+
+    static void GameStringRefs()
+    {
+        foreach (var (value, why) in GameStrings)
+        {
+            var users = AllMethods().Where(m => m.HasBody && m.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldstr && (string)i.Operand == value))
+                .Select(m => { var t = m.DeclaringType; while (t.DeclaringType != null) t = t.DeclaringType; return t.Name; }).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
+            Line("string-refs", $"game string \"{value}\" used by game in: {(users.Count == 0 ? "NOWHERE" : string.Join(", ", users.Take(8)) + (users.Count > 8 ? $" (+{users.Count - 8})" : ""))}  ({why})");
+        }
+    }
+
     static void ScoringGuards()
     {
         var t = FindType("TriStateScoringService");
@@ -381,13 +484,14 @@ static class Dump
         var gated = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (list, kind) in new[] { ("EntityLogicTypes", "entity"), ("WorldSimTypes", "world"), ("TickSimTypes", "tick") })
             foreach (var n in src.StringArray("SimulationGate.cs", list)) gated["AirDefender." + n] = kind;
-        foreach (var t in _game.GetTypes().Where(IsMonoBehaviour))
+        foreach (var t in GameTypes().Where(IsMonoBehaviour))
         {
             var fm = DeclaredFrameMethods(t);
             bool tick = CallsTickRegister(t);
             if (fm.Count == 0 && !tick) continue;
-            string g = gated.TryGetValue(t.FullName, out var k) ? "gated:" + k : "NOT gated";
-            Line("sim-candidates", $"{RName(t)} frame=[{string.Join(",", fm)}] tick={(tick ? "yes" : "no")} {g}");
+            string g = gated.TryGetValue(RName(t), out var k) ? "gated:" + k : "NOT gated";
+            string asm = t.Module == _game ? "" : $" [asm={t.Module.Assembly.Name.Name}: SimulationGate cannot resolve it]";
+            Line("sim-candidates", $"{RName(t)} frame=[{string.Join(",", fm)}] tick={(tick ? "yes" : "no")} {g}{asm}");
         }
     }
 
@@ -396,17 +500,20 @@ static class Dump
     static void MonoBehaviours()
     {
         int n = 0;
-        foreach (var t in _game.GetTypes().Where(t => IsMonoBehaviour(t) && !t.IsAbstract && !t.HasGenericParameters))
+        foreach (var t in GameTypes().Where(t => IsMonoBehaviour(t) && !t.IsAbstract && !t.HasGenericParameters))
         {
-            n++;
+            bool main = t.Module == _game;   // StateReplicator type ids index AirDefender.dll types only
+            if (main) n++;
             bool contact = Implements(t, "AirDefender.IContact");
             string cid = "";
             if (contact)
             {
-                var f = t.Fields.FirstOrDefault(x => x.Name == "contactId" && !x.IsStatic);
-                cid = f == null ? " contactId-field=MISSING (SpawnCatalog clone path)" : $" contactId-field={f.FieldType.FullName}";
+                // SpawnCatalog.ApplyClone sets "contactId" or, for auto-properties (RadarCircleMover), "<ContactId>k__BackingField".
+                var f = t.Fields.FirstOrDefault(x => x.Name == "contactId" && !x.IsStatic)
+                        ?? t.Fields.FirstOrDefault(x => x.Name == "<ContactId>k__BackingField" && !x.IsStatic);
+                cid = f == null ? " contactId-field=MISSING (SpawnCatalog clone path)" : $" contactId-field={f.FieldType.FullName}{(f.Name == "contactId" ? "" : " (auto-property backing field)")}";
             }
-            Line("monobehaviours", $"{RName(t)}{(contact ? " IContact" : "")}{cid}");
+            Line("monobehaviours", $"{RName(t)}{(contact ? " IContact" : "")}{cid}{(main ? "" : $" [asm={t.Module.Assembly.Name.Name}: not replicable by type id]")}");
         }
         Line("monobehaviours", $"TOTAL {n} (StateReplicator type ids = index in ordinal-sorted list)");
     }
@@ -430,7 +537,7 @@ static class Dump
         var entityTypes = new HashSet<TypeDefinition>();
         foreach (var n in src.StringArray("SimulationGate.cs", "EntityLogicTypes"))
             if (FindType(n) is { } t) entityTypes.Add(t);
-        foreach (var t in _game.GetTypes().Where(t => IsMonoBehaviour(t) && !t.IsAbstract && Implements(t, "AirDefender.IContact"))) entityTypes.Add(t);
+        foreach (var t in GameTypes().Where(t => IsMonoBehaviour(t) && !t.IsAbstract && Implements(t, "AirDefender.IContact"))) entityTypes.Add(t);
         foreach (var t in entityTypes) Schema(t, false, "entity ");
     }
 
@@ -518,6 +625,34 @@ static class Dump
         "Bootstrapper.VirtualDeltaEntry", "MapFeaturesStorage.Feature", "NuclearDamageBands",
     };
 
+    // Game types the mod copies field by field or round-trips through JsonUtility (PanelMirrors, CustomGlobals,
+    // PresentationSync). A new game field is silently not mirrored; a lost [Serializable] empties the JSON.
+    static readonly (string type, string user)[] MirrorTypes =
+    {
+        ("HerculesSupplyService.SupplyFlightState", "PanelMirrors (JsonUtility; must stay [Serializable])"),
+        ("ChinookSupplyService.ChinookFlightState", "PanelMirrors (JsonUtility; must stay [Serializable])"),
+        ("QRAQuickLaunchService.PendingLaunchInfo", "PanelMirrors PendingQra (copied field by field)"),
+        ("RadioChannelUI.RadioChannel", "PanelMirrors RadioState (flattened field by field)"),
+        ("ChaffCloudRegistry.Cloud", "CustomGlobals ChaffClouds (copied field by field)"),
+        ("AsmaMessage", "PresentationSync ASMA console"),
+        ("AsmaOption", "PresentationSync ASMA options"),
+        ("VoiceAudioQueue.VoiceAudioRequest", "PresentationSync voice forwarding"),
+    };
+
+    static void MirrorSchemas()
+    {
+        foreach (var (name, user) in MirrorTypes)
+        {
+            var t = FindType(name);
+            if (t == null) { Line("mirror-schemas", $"{name} NOT FOUND  ({user})"); continue; }
+            Touched.Add(t);
+            Line("mirror-schemas", $"{name} kind={(t.IsValueType ? "struct" : "class")} serializable={t.IsSerializable}  ({user})");
+            int i = 0;
+            foreach (var f in t.Fields.Where(f => !f.IsStatic && !f.IsLiteral))
+                Line("mirror-schemas", $"{name} field#{i++:D2} {f.Name} : {f.FieldType.FullName}{(f.IsPublic ? "" : " (non-public)")}");
+        }
+    }
+
     static void Save(Source src)
     {
         var gsm = FindType("GameSaveManager");
@@ -573,6 +708,23 @@ static class Dump
         ("GameTimeline", "SetState", "TimeSync"),
         ("SteamManager", "get_Initialized", "Session: Steam wrapper"),
         ("SteamManager", "Awake", "Session: RestartAppIfNecessary / app id"),
+        ("GameSaveManager", "RestoreCAPAnchors", "SpawnCatalog CapAnchor copies its per-anchor block (ClaimFromSave + EnsureCapAnchorExists)"),
+        ("IdBarUI", "OnIdButtonClicked", "ReplicationPatches.HostIdentify is a copy of it (incl. the ident != \"Z\" rule)"),
+        ("ArmageddonGameEndService", "TriggerVictory", "EndGameSync.Show copies the flags it sets"),
+        ("ArmageddonGameEndService", "EndGameWithDefeat", "EndGameSync.Show copies the flags it sets"),
+        ("ArmageddonGameEndService", "ShowEndGameUI", "EndGameSync host postfix / client call"),
+        ("HerculesSupplyService", "ExportSaveState", "PanelMirrors capture"),
+        ("HerculesSupplyService", "ImportSaveState", "PanelMirrors deliberately bypasses it (purges contacts); check it still does"),
+        ("ChinookSupplyService", "ExportSaveState", "PanelMirrors capture"),
+        ("ChinookSupplyService", "ImportSaveState", "PanelMirrors deliberately bypasses it (purges contacts); check it still does"),
+        ("ChaffCloudRegistry", "Release", "CustomGlobals.ApplyChaff writes s_clouds directly instead"),
+        ("RadioChannelUI", "PruneStaleChannels", "ReplicationPatches skips it on clients"),
+        ("QRAQuickLaunchService", "SetPendingLaunchEta", "PanelMirrors PendingQra ETA"),
+        ("SfxServiceImpl", "PlayInternal", "PresentationSync: every host-sim sound must pass through here or PlayInternalNormalized"),
+        ("SfxServiceImpl", "PlayInternalNormalized", "PresentationSync"),
+        ("NuclearBlastEffect", "Spawn", "PresentationSync nuke postfix"),
+        ("GameplayMusicCues", "NotifyFriendlyShotDown", "PresentationSync music postfix"),
+        ("GameplayMusicCues", "NotifyEasPlayed", "PresentationSync music postfix"),
     };
 
     static void IlHashes(Source src)
@@ -644,6 +796,11 @@ static class Dump
                     Line("callers", $"LocalFileStorage::{mr.Name} <- {caller}");
                 else if (mr.DeclaringType.FullName is "Steamworks.SteamRemoteStorage" && (mr.Name.StartsWith("File", StringComparison.Ordinal) || mr.Name.StartsWith("SetCloud", StringComparison.Ordinal)))
                     Line("callers", $"SteamRemoteStorage::{mr.Name} <- {caller}");
+                else if (mr.DeclaringType.FullName is "UnityEngine.AudioSource" && mr.Name is "PlayOneShot" or "Play" or "PlayClipAtPoint" or "PlayDelayed" or "PlayScheduled")
+                    // Sounds that bypass SfxServiceImpl.PlayInternal* never reach clients (PresentationSync). Per type, not per method.
+                    Line("callers", $"AudioSource::{mr.Name} <- {RName(m.DeclaringType).Split('+')[0]}");
+                else if (target == "AirDefender.ChaffCloudRegistry::Release")
+                    Line("callers", $"ChaffCloudRegistry::Release <- {caller}");
                 else if (mr.DeclaringType.FullName is "UnityEngine.PlayerPrefs" && mr.Name.StartsWith("Set", StringComparison.Ordinal))
                     Line("callers", $"PlayerPrefs::{mr.Name}({string.Join(",", mr.Parameters.Select(p => p.ParameterType.Name))}) used");
             }
@@ -651,6 +808,23 @@ static class Dump
     }
 
     // ------------------------------------------------------------------ [surface]
+
+    // ------------------------------------------------------------------ [services]
+    // Public methods on *Service / *Manager / *Controller / *Registry types: the actions a player can trigger
+    // from the UI. routed=yes when Commands/RouteList.cs names Type.Method (Add or Reserve). A NEW routed=no
+    // method that changes world state from a button is a RouteList candidate (APPEND only; order = wire id).
+    static void Services(Source src)
+    {
+        var routed = src.Files.Where(f => f.file == "RouteList.cs")
+            .SelectMany(f => Regex.Matches(f.text, @"nameof\((\w+)\.(\w+)\)").Select(m => m.Groups[1].Value + "." + m.Groups[2].Value))
+            .ToHashSet(StringComparer.Ordinal);
+        // Queries, save/load plumbing and presentation by prefix; Unity lifecycle methods by exact name
+        // (a prefix match on "Start" would hide real actions such as StartSelection).
+        var skip = new Regex(@"^((Get|Is(?=[A-Z])|Has|Can|Try(Get|Find|Resolve)|Find|Should|Export|Import|Restore|Reset|Clear|Dump|Ensure|Reconcile|Relabel|Configure|Register|Unregister|Notify|Play|Label|Draw|Render|Log).*|(Awake|Start|OnEnable|OnDisable|OnDestroy|OnValidate|Update|LateUpdate|FixedUpdate|OnGUI|Equals|ToString|GetHashCode))$");
+        foreach (var t in GameTypes().Where(t => !t.Name.Contains('<') && Regex.IsMatch(t.Name, @"(Service|ServiceImpl|Manager|Controller|Registry|Dispatcher)$")))
+            foreach (var m in t.Methods.Where(m => m.IsPublic && !m.IsConstructor && !m.IsSpecialName && !m.Name.Contains('<') && !skip.IsMatch(m.Name)))
+                Line("services", $"service {RName(t)}::{m.Name}({string.Join(",", m.Parameters.Select(p => p.ParameterType.Name))}) routed={(routed.Contains(t.Name + "." + m.Name) ? "yes" : "no")}");
+    }
 
     static void Surface()
     {
@@ -710,7 +884,7 @@ sealed class Source
         void Set(string t, bool s, bool i) { d.TryGetValue(t, out var v); d[t] = (v.s || s, v.i || i); }
         foreach (Match m in Regex.Matches(text, @"Singleton\(typeof\((\w+)\)(\s*,\s*withStatics:\s*true)?\)")) Set(m.Groups[1].Value, m.Groups[2].Success, true);
         foreach (Match m in Regex.Matches(text, @"\bStatic\(typeof\((\w+)\)\)")) Set(m.Groups[1].Value, true, false);
-        foreach (Match m in Regex.Matches(text, @"Key\s*=\s*""\w+"",\s*Type\s*=\s*typeof\((\w+)\)")) Set(m.Groups[1].Value, false, true);
+        foreach (Match m in Regex.Matches(text, @"Key\s*=\s*[^,]+,\s*Type\s*=\s*typeof\((\w+)\)")) Set(m.Groups[1].Value, false, true);   // Key = "X" or Key = "Radar:" + id
         return d.Select(kv => (kv.Key, kv.Value.s, kv.Value.i));
     }
 
@@ -731,10 +905,12 @@ static class Diff
         ["named-targets"] = (1, "Patches/*.cs, Commands/RouteList.cs, Replication/PresentationSync.cs, RadarHitSync.cs, Puppet/SimulationGate.cs", "Members looked up by name at runtime (Harmony / AccessTools / RouteList). New overloads -> ambiguous match (co-op disabled) or silent wrong pick; renamed parameters break Harmony by-name injection."),
         ["string-refs"] = (1, "Puppet/SimulationGate.cs, Replication/GlobalTargets.cs, Replication/SpawnCatalog.cs, Replication/EntityReplicator.cs", "String-only references. NOT FOUND / MISSING fail silently at runtime."),
         ["scoring-guards"] = (2, "Patches/ReplicationPatches.cs (ApplyScoringGuards)", "Scoring entry points made host-only by naming convention. Removed/renamed ones silently stop being guarded."),
+        ["mirror-schemas"] = (2, "Replication/PanelMirrors.cs, CustomGlobals.cs, PresentationSync.cs", "Game structs the mod copies field by field or round-trips through JsonUtility. A new field is not mirrored; serializable=False empties the JSON silently."),
         ["save"] = (2, "Bootstrap/WorldSync.cs, Replication/SpawnCatalog.cs", "Save schema + record layouts used for world join and entity spawns."),
         ["il-hash"] = (2, "Replication/SpawnCatalog.cs and the file named in each line", "Game method bodies the mod copies or relies on. Re-read the new decompile of each changed method."),
         ["sim-candidates"] = (3, "Puppet/SimulationGate.cs", "MonoBehaviours with Update/LateUpdate/FixedUpdate or TickManager callbacks. New 'NOT gated' simulation types may need adding to SimulationGate."),
         ["field-schemas"] = (3, "Replication/FieldCodec.cs, StateReplicator.cs, GlobalTargets.cs", "What field replication sends/drops per type. New DROP (unsupported type) on important state = not synced."),
+        ["services"] = (3, "Commands/RouteList.cs", "Public methods on *Service/*Manager/*Controller/*Registry types. A new routed=no method that a player triggers from the UI and that changes world state must be APPENDED to RouteList (order = wire id); read-only/UI-only ones need nothing."),
         ["callers"] = (3, "Replication/RadarHitSync.cs, Patches/SandboxPatches.cs", "NotifyHit callers (ground vs forwarded hits) and file/cloud/prefs writers (sandbox coverage)."),
         ["monobehaviours"] = (4, "Replication/StateReplicator.cs, SpawnCatalog.cs (clone path)", "Type id order shifts automatically; check IContact types still have a contactId field."),
         ["surface"] = (5, "any file using the type", "Full member list of every game type the mod touches. Mostly context for the sections above."),

@@ -379,6 +379,7 @@ namespace AirDefenderCoop.Replication
                 if (ContactRegistry._idByContact.TryGetValue(c, out var recorded) && recorded == id) continue;
                 (stale ?? (stale = new List<IContact>())).Add(c);
             }
+            RepairTakeoffLeases();
             if (stale == null) return;
             ClientGate.AllowLocalAction(() =>
             {
@@ -387,6 +388,31 @@ namespace AirDefenderCoop.Replication
                     ContactRegistry.Register(c);
                     IdRepairs++;
                     CoopLog.Debug($"registry id repaired: {SafeId(c)} ({c.GetType().Name})");
+                }
+            });
+        }
+
+        /// <summary>
+        /// Client (27172987): during an IFR departure the host's contact is the TakeoffTurnMover and the
+        /// aircraft's WaypointPathMover is disabled. Component sync disables the client's WaypointPathMover
+        /// (which unregisters it) and adds a TakeoffTurnMover, but only Configure, which runs in gated host
+        /// code, takes the contact lease. Take it here so the departing flight stays reachable by id.
+        /// When the takeoff ends the host enables the WaypointPathMover again, which registers itself.
+        /// </summary>
+        private static void RepairTakeoffLeases()
+        {
+            var movers = UnityEngine.Object.FindObjectsByType<TakeoffTurnMover>(FindObjectsSortMode.None);
+            if (movers.Length == 0) return;
+            ClientGate.AllowLocalAction(() =>
+            {
+                foreach (var m in movers)
+                {
+                    if (m == null || !m.isActiveAndEnabled || m._contactLease != null) continue;
+                    string id = m.contactId;
+                    if (string.IsNullOrEmpty(id) || ContactRegistry.TryGetContact(id, out var existing) && existing is MonoBehaviour emb && emb != null) continue;
+                    m.AcquireContactLease();
+                    IdRepairs++;
+                    CoopLog.Debug($"takeoff contact lease taken: {id}");
                 }
             });
         }

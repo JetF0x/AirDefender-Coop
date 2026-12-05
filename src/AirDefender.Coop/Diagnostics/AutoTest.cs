@@ -22,6 +22,47 @@ namespace AirDefenderCoop.Diagnostics
             public float Timeout = 120f;
         }
 
+        /// <summary>
+        /// 0.9.0 Watch Briefing: every new or loaded session opens paused until the player takes the
+        /// watch. Wait for it (up to <paramref name="wait"/> s) and take it; must run before any speed change,
+        /// because taking the watch restores the speed held when it opened.
+        /// </summary>
+        /// <summary>Opens the ACTIVE COMMS drawer and, a few seconds later, logs the cards it drew.</summary>
+        private static void AddCommsProbe(float delay)
+        {
+            _steps.Add(new Step { Name = "open ACTIVE COMMS", Delay = delay, Run = () => { try { PanelDrawerUI.Open("Comms"); } catch (Exception e) { CoopLog.Warn("[AUTOTEST] open comms: " + e.Message); } } });
+            _steps.Add(new Step
+            {
+                Name = "comms cards", Delay = 3f,
+                Run = () =>
+                {
+                    var ui = RadioChannelUI.instance;
+                    string cards = ui == null ? "no ui" : string.Join(" | ", ui._visibleCards.Select(c => $"{c.net}:{c.members}"));
+                    CoopLog.Info($"[AUTOTEST] comms drawer active={PanelDrawerUI.IsPanelActive("Comms")} cards={(ui == null ? 0 : ui._visibleCards.Count)} [{cards}] {WorldDigest.DescribeComms()}");
+                }
+            });
+        }
+
+        private static Step TakeWatchStep(float wait = 15f)
+        {
+            float start = -1f;
+            return new Step
+            {
+                Name = "take the watch", Delay = 0.5f, Timeout = wait + 5f,
+                Ready = () =>
+                {
+                    if (start < 0f) start = Time.realtimeSinceStartup;
+                    return WatchBriefingUI.IsOpen || Time.realtimeSinceStartup - start > wait;
+                },
+                Run = () =>
+                {
+                    bool open = WatchBriefingUI.IsOpen, held = WatchBriefingUI.HoldsSimulation;
+                    if (open) WatchBriefingUI.TakeTheWatch();
+                    CoopLog.Info($"[AUTOTEST] watch taken (open={open} held={held}) scale now {Time.timeScale}");
+                }
+            };
+        }
+
         private static List<Step> _steps;
         private static int _index;
         private static float _stepStart = -1f;
@@ -40,7 +81,7 @@ namespace AirDefenderCoop.Diagnostics
                 case "host":
                 case "basic":
                     _steps.Add(new Step { Name = "start new UK game", Run = StartNewGame, Delay = 1f });
-                    _steps.Add(new Step { Name = "wait for login", Ready = PlayerSession.IsLoggedIn, Delay = 5f });
+                    _steps.Add(new Step { Name = "wait for login", Ready = PlayerSession.IsLoggedIn, Delay = 5f }); _steps.Add(TakeWatchStep());
                     break;
                 case "client":
                     break;
@@ -53,7 +94,7 @@ namespace AirDefenderCoop.Diagnostics
                 case "solo-qra":
                     // Single player (no co-op): how the game's own QRA launch sequence progresses.
                     _steps.Add(new Step { Name = "start new UK game", Run = StartNewGame, Delay = 1f });
-                    _steps.Add(new Step { Name = "wait for login", Ready = PlayerSession.IsLoggedIn, Delay = 5f });
+                    _steps.Add(new Step { Name = "wait for login", Ready = PlayerSession.IsLoggedIn, Delay = 5f }); _steps.Add(TakeWatchStep());
                     _steps.Add(new Step { Name = "speed x5", Run = () => SetSpeed(5f) });
                     _steps.Add(new Step
                     {
@@ -70,20 +111,21 @@ namespace AirDefenderCoop.Diagnostics
                     break;
                 case "host-events":
                     _steps.Add(new Step { Name = "start new UK game", Run = StartNewGame, Delay = 1f });
-                    _steps.Add(new Step { Name = "wait for login", Ready = PlayerSession.IsLoggedIn, Delay = 5f });
+                    _steps.Add(new Step { Name = "wait for login", Ready = PlayerSession.IsLoggedIn, Delay = 5f }); _steps.Add(TakeWatchStep());
                     _steps.Add(new Step { Name = "wait for partner world", Ready = () => Bootstrap.WorldSync.PartnerWorldReady, Delay = 2f });
                     _steps.Add(new Step { Name = "speed x5", Run = () => SetSpeed(5f) });
                     AddHostEventSteps();
                     break;
                 case "host5x":
                     _steps.Add(new Step { Name = "start new UK game", Run = StartNewGame, Delay = 1f });
-                    _steps.Add(new Step { Name = "wait for login", Ready = PlayerSession.IsLoggedIn, Delay = 5f });
+                    _steps.Add(new Step { Name = "wait for login", Ready = PlayerSession.IsLoggedIn, Delay = 5f }); _steps.Add(TakeWatchStep());
                     _steps.Add(new Step { Name = "wait for partner world", Ready = () => Bootstrap.WorldSync.PartnerWorldReady, Delay = 2f });
                     _steps.Add(new Step { Name = "speed x5", Run = () => SetSpeed(5f) });
+                    AddCommsProbe(40f);
                     break;
                 case "observe":
                     _steps.Add(new Step { Name = "start new UK game", Run = StartNewGame, Delay = 1f });
-                    _steps.Add(new Step { Name = "wait for login", Ready = PlayerSession.IsLoggedIn, Delay = 5f });
+                    _steps.Add(new Step { Name = "wait for login", Ready = PlayerSession.IsLoggedIn, Delay = 5f }); _steps.Add(TakeWatchStep());
                     _steps.Add(new Step { Name = "speed x5", Run = () => SetSpeed(5f) });
                     _steps.Add(new Step { Name = "dump 1", Run = DevDump.All, Delay = 60f });
                     _steps.Add(new Step { Name = "dump 2", Run = DevDump.All, Delay = 120f });
@@ -170,6 +212,8 @@ namespace AirDefenderCoop.Diagnostics
         private static void AddClientCommandChecks()
         {
             _steps.Add(new Step { Name = "wait for host world", Ready = () => ClientGate.PuppetActive, Delay = 20f, Timeout = 180f });
+            _steps.Add(TakeWatchStep());
+            AddCommsProbe(1f);
 
             // 1. Speed change requested by the client must come back from the host.
             _steps.Add(new Step { Name = "client requests speed x2", Run = () => SetSpeed(2f) });

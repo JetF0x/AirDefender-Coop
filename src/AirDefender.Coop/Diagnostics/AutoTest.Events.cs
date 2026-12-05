@@ -64,6 +64,7 @@ namespace AirDefenderCoop.Diagnostics
         private static void AddClientEventChecks()
         {
             _steps.Add(new Step { Name = "wait for host world", Ready = () => ClientGate.PuppetActive, Delay = 8f, Timeout = 180f });
+            _steps.Add(TakeWatchStep());
 
             // Supply flight list.
             _steps.Add(new Step

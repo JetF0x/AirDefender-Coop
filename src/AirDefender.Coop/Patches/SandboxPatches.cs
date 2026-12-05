@@ -40,8 +40,27 @@ namespace AirDefenderCoop.Patches
             var rs = typeof(Steamworks.SteamRemoteStorage);
             h.Patch(AccessTools.Method(rs, nameof(Steamworks.SteamRemoteStorage.FileWrite)), prefix: new HarmonyMethod(typeof(SandboxPatches), nameof(FalseResult)));
             h.Patch(AccessTools.Method(rs, nameof(Steamworks.SteamRemoteStorage.FileDelete)), prefix: new HarmonyMethod(typeof(SandboxPatches), nameof(FalseResult)));
+            // 0.9.0 writers that bypass LocalFileStorage: save delete, DOWNLOAD, RESTORE/IMPORT, the pre-0.9
+            // safety backup (runs on every load), DELETE ACCOUNT (also un-publishes the web leaderboard entry).
+            var gsm = typeof(AirDefender.GameSaveManager);
+            foreach (var m in AccessTools.GetDeclaredMethods(gsm))
+                if (m.Name == nameof(AirDefender.GameSaveManager.DeleteSaveWithCloudAuthority) || m.Name == nameof(AirDefender.GameSaveManager.TryExportSave)
+                    || m.Name == nameof(AirDefender.GameSaveManager.TryImportBackupSave))
+                    h.Patch(m, prefix: new HarmonyMethod(typeof(SandboxPatches), nameof(FalseResult)));
+            var sbs = typeof(AirDefender.SaveLoad.SaveBackupService);
+            h.Patch(AccessTools.Method(sbs, nameof(AirDefender.SaveLoad.SaveBackupService.EnsurePreZeroNineBackup)), prefix: new HarmonyMethod(typeof(SandboxPatches), nameof(BackupDone)));
+            h.Patch(AccessTools.Method(sbs, nameof(AirDefender.SaveLoad.SaveBackupService.TryBackupOne)), prefix: new HarmonyMethod(typeof(SandboxPatches), nameof(BackupOk)));
+            h.Patch(AccessTools.Method(sbs, nameof(AirDefender.SaveLoad.SaveBackupService.TryBackupCurrentBeforeCloud)), prefix: new HarmonyMethod(typeof(SandboxPatches), nameof(BackupOk)));
+            h.Patch(AccessTools.Method(typeof(AirDefender.PlayerProfileManager), nameof(AirDefender.PlayerProfileManager.DeleteProfileAuthoritatively)), prefix: new HarmonyMethod(typeof(SandboxPatches), nameof(NoProfileDelete)));
+            // Profile writes now read the file back; with the write skipped that check fails and the change is dropped.
+            h.Patch(AccessTools.Method(typeof(AirDefender.PlayerProfileStorage), nameof(AirDefender.PlayerProfileStorage.TryWriteLocalProfileFile)), prefix: new HarmonyMethod(typeof(SandboxPatches), nameof(TrueResult)));
             CoopLog.Info("Sandbox mode: preferences, saves and Steam Cloud writes stay in memory");
         }
+
+        private static bool TrueResult(ref bool __result) { __result = true; return false; }
+        private static bool BackupDone(ref AirDefender.SaveLoad.SaveBackupService.BackupResult __result) { __result = AirDefender.SaveLoad.SaveBackupService.BackupResult.AlreadyDone; return false; }
+        private static bool BackupOk(ref AirDefender.SaveLoad.SaveBackupService.OneBackupResult __result) { __result = AirDefender.SaveLoad.SaveBackupService.OneBackupResult.Ok; return false; }
+        private static bool NoProfileDelete(System.Action<bool> onComplete) { try { onComplete?.Invoke(false); } catch { } return false; }
 
         private static bool Skip() => false;
         private static bool FalseResult(ref bool __result) { __result = false; return false; }

@@ -122,6 +122,26 @@ namespace AirDefenderCoop.Commands
             MethodRouter.Add(h, typeof(TrgSortieService), nameof(TrgSortieService.TryStart));
             MethodRouter.Add(h, typeof(TrgSortieService), nameof(TrgSortieService.TryLaunchFromBase));
 
+            // --- 27172987 (game 0.9.0): the new panels call these instead of the routed ReturnToBase/RequestRefuel,
+            // plus new player actions. Instance targets are contacts (resolved by contact id).
+            MethodRouter.Add(h, typeof(AwacsMover), nameof(AwacsMover.OrderReturnToBase));                 // 86 (Vector3, string)
+            MethodRouter.Add(h, typeof(NimrodSigintMover), nameof(NimrodSigintMover.OrderReturnToBase));   // 87 (Vector3, string)
+            MethodRouter.Add(h, typeof(TankerTrackMover), nameof(TankerTrackMover.OrderReturnToBase));     // 88 (Vector3, string)
+            MethodRouter.Add(h, typeof(AwacsMover), nameof(AwacsMover.TryRequestRefuel));                  // 89 B
+            MethodRouter.Add(h, typeof(NimrodSigintMover), nameof(NimrodSigintMover.TryRequestRefuel));    // 90 B
+            MethodRouter.Add(h, t, nameof(QRAQuickLaunchService.IssueWarningShotsToLaunchGroup));          // 91 B (NADOC warning shots)
+            MethodRouter.Add(h, t, nameof(QRAQuickLaunchService.TrySplitFourShip));                        // 92 B
+            // 93: TryRejoinSplitFourShipOrMate(..., out bool) can't be patched with __args (HarmonyX IL compile error on an
+            // out value type). It only reads replicated pairing state and then calls 94 or TryRejoinPreviousMate (98),
+            // so it runs locally and its two effects are routed.
+            MethodRouter.Reserve(nameof(QRAQuickLaunchService.TryRejoinSplitFourShipOrMate));               // 93 reserved
+            MethodRouter.Add(h, t, nameof(QRAQuickLaunchService.TryRejoinSplitFourShip));                  // 94 B
+            MethodRouter.Add(h, typeof(DatalinkL11Manager), nameof(DatalinkL11Manager.SetAllAirborneAwacsLink11), blocking: false); // 95 (callers ignore the bool)
+            MethodRouter.Add(h, typeof(SurvivalScrambleService), nameof(SurvivalScrambleService.TriggerSurvivalScramble), blocking: false); // 96 (feature off in 0.9.0)
+            MethodRouter.Add(h, typeof(AirDefender.Failures.LaunchUnserviceabilityService),
+                nameof(AirDefender.Failures.LaunchUnserviceabilityService.EvaluateSingleAircraftDeparture)); // 97 B (MAINT snag roll)
+            MethodRouter.Add(h, typeof(QRAInterceptorMover), nameof(QRAInterceptorMover.TryRejoinPreviousMate)); // 98 B
+
             CoopLog.Info($"Command routes: {MethodRouter.RouteCount}");
         }
     }

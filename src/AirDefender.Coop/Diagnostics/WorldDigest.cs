@@ -40,7 +40,7 @@ namespace AirDefenderCoop.Diagnostics
             float window = _lastStatsTime > 0 ? now - _lastStatsTime : Interval;
             CoopLog.Info($"[STATS] contacts={EntityReplicator.HostTracked} spawnsSent={EntityReplicator.SpawnsSent} fieldsSent={StateReplicator.FieldsSent} " +
                          $"stateCost={StateReplicator.HostMsPerSecond:0.0}ms/s up={(CoopSession.BytesSent - _lastBytes) / 1024f / window:0.0}KB/s " +
-                         $"players={CoopSession.Players.Count} inWorld={Bootstrap.WorldSync.ReadyPeerCount} rttMax={CoopSession.RttMs:0}ms cmds={Commands.CommandRouter.Executed}/{Commands.CommandRouter.Failed} asma={PresentationSync.AsmaForwarded} voice={PresentationSync.VoiceForwarded} hits={RadarHitSync.Forwarded}");
+                         $"players={CoopSession.Players.Count} inWorld={Bootstrap.WorldSync.ReadyPeerCount} rttMax={CoopSession.RttMs:0}ms cmds={Commands.CommandRouter.Executed}/{Commands.CommandRouter.Failed} asma={PresentationSync.AsmaForwarded} voice={PresentationSync.VoiceForwarded} hits={RadarHitSync.Forwarded}\n   {DescribeComms()}");
             _lastBytes = CoopSession.BytesSent;
             _lastStatsTime = now;
             _next = now + Interval;
@@ -121,6 +121,21 @@ namespace AirDefenderCoop.Diagnostics
 
         // Contacts already described when they first drifted out of tolerance (logged once each).
         private static readonly HashSet<string> ExplainedFar = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly HashSet<string> ExplainedMissing = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>ACTIVE COMMS (27172987): what the panel draws from: sortie channels, desk channels, ATC cards.</summary>
+        internal static string DescribeComms()
+        {
+            try
+            {
+                var ui = RadioChannelUI.instance;
+                if (ui == null) return "comms: no RadioChannelUI";
+                return $"comms: channels={ui.channels.Count} desks={ui.deskChannels.Count} atcCards={ui.atcCards.Count} atcReceiver={AtcAmbienceHost.ReceiverAvailable} " +
+                       $"menuOnlyAudio={SfxService.IsMenuOnlyAudioMode()} loggedIn={PlayerSession.IsLoggedIn()} visible={RadioChannelUI.IsVisible()} roleFilter={ui._roleFilter} timeScale={Time.timeScale:0.##} " +
+                       $"enabled={ui.enabled} active={ui.gameObject.activeInHierarchy}";
+            }
+            catch (Exception e) { return "comms: " + e.Message; }
+        }
 
         private static string DescribeContact(string id)
         {
@@ -198,8 +213,17 @@ namespace AirDefenderCoop.Diagnostics
                 sb.Append("\n   far: ").Append(DescribeContact(kv.Key)).Append($" host at {kv.Value} mine at {p}");
             }
             if (missing.Count > 0) sb.Append("\n   missing: " + string.Join(", ", missing.Take(10)));
+            foreach (var id in missing)
+            {
+                // Once per id: what the client holds under that name (a restore that built the wrong mover, a disabled one, nothing).
+                if (!ExplainedMissing.Add(id)) continue;
+                var objs = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include).Where(t => t != null && t.name == id).ToList();
+                sb.Append("\n   missing ").Append(id).Append(objs.Count == 0 ? ": no GameObject" : ": " + string.Join(" | ", objs.Select(t =>
+                    $"active={t.gameObject.activeInHierarchy} [{string.Join(",", t.GetComponents<Behaviour>().Where(k => k != null).Select(k => k.GetType().Name + (k.enabled ? "" : "(off)")))}]")));
+            }
             if (extra.Count > 0) sb.Append("\n   extra: " + string.Join(", ", extra.Take(10)));
             if (diffs.Count > 0) sb.Append("\n   track diffs: " + string.Join("; ", diffs));
+            sb.Append("\n   ").Append(DescribeComms());
             LastSummary = sb.ToString();
             CoopLog.Info(LastSummary);
         }

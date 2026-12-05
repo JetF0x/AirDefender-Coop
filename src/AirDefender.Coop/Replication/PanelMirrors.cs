@@ -31,6 +31,7 @@ namespace AirDefenderCoop.Replication
             public List<string> etaKeys = new List<string>();
             public List<float> etaValues = new List<float>();   // timeline seconds, or seconds remaining
             public List<bool> etaTimeline = new List<bool>();
+            public List<string> splitSorties = new List<string>();   // 27172987: four-ships flying split (SPLIT/REJOIN buttons)
         }
 
         public static string CapturePendingQra()
@@ -40,6 +41,7 @@ namespace AirDefenderCoop.Replication
             s.launched.AddRange(QRAQuickLaunchService.s_targetsLaunched);
             s.cancelled.AddRange(QRAQuickLaunchService.s_cancelledTargets);
             s.sorties.AddRange(QRAQuickLaunchService.s_pendingSorties);
+            s.splitSorties.AddRange(QRAQuickLaunchService.s_splitLaunchSorties);
             Split(QRAQuickLaunchService.s_desiredLaunchCountByTarget, s.countKeys, s.counts);
             Split(QRAQuickLaunchService.s_pendingSortieByTarget, s.sortieKeys, s.sortieValues);
             Split(QRAQuickLaunchService.s_launchSortieByInterceptorContact, s.launchKeys, s.launchValues);
@@ -60,6 +62,7 @@ namespace AirDefenderCoop.Replication
             Fill(QRAQuickLaunchService.s_targetsLaunched, s.launched);
             Fill(QRAQuickLaunchService.s_cancelledTargets, s.cancelled);
             Fill(QRAQuickLaunchService.s_pendingSorties, s.sorties);
+            Fill(QRAQuickLaunchService.s_splitLaunchSorties, s.splitSorties);
             Fill(QRAQuickLaunchService.s_desiredLaunchCountByTarget, s.countKeys, s.counts);
             Fill(QRAQuickLaunchService.s_pendingSortieByTarget, s.sortieKeys, s.sortieValues);
             Fill(QRAQuickLaunchService.s_launchSortieByInterceptorContact, s.launchKeys, s.launchValues);
@@ -118,6 +121,7 @@ namespace AirDefenderCoop.Replication
         private sealed class RadioState
         {
             public List<int> numbers = new List<int>();
+            public List<int> roles = new List<int>();   // 27172987: ChannelRole drives the card label, colour and role filter
             public List<string> keys = new List<string>();
             public List<string> labels = new List<string>();
             public List<string> leads = new List<string>();
@@ -131,6 +135,7 @@ namespace AirDefenderCoop.Replication
         }
 
         private static int _lastLoggedChannels = -1;
+        private static string _lastContactSig;
 
         private static void LogChannelCount(string what, int n)
         {
@@ -147,7 +152,7 @@ namespace AirDefenderCoop.Replication
             foreach (var c in ui.channels)
             {
                 if (c == null) continue;
-                s.numbers.Add(c.channelNumber); s.keys.Add(c.sortieKey ?? ""); s.labels.Add(c.displayLabel ?? "");
+                s.numbers.Add(c.channelNumber); s.roles.Add((int)c.role); s.keys.Add(c.sortieKey ?? ""); s.labels.Add(c.displayLabel ?? "");
                 s.leads.Add(c.leadCallsign ?? ""); s.wings.Add(c.wingmanCallsign ?? "");
                 s.leadIds.Add(c.leadContactId ?? ""); s.wingIds.Add(c.wingContactId ?? "");
             }
@@ -170,6 +175,11 @@ namespace AirDefenderCoop.Replication
             var ui = RadioChannelUI.instance;
             if (ui == null) return;
 
+            // Members changed: the ASMA channel filter re-reads a channel when its MembershipVersion moves.
+            string contactSig = string.Join(",", s.contactKeys) + "|" + string.Join(",", s.contactNums);
+            bool membershipChanged = contactSig != _lastContactSig;
+            _lastContactSig = contactSig;
+
             var byNumber = new Dictionary<int, RadioChannelUI.RadioChannel>();
             foreach (var c in ui.channels) if (c != null && !byNumber.ContainsKey(c.channelNumber)) byNumber[c.channelNumber] = c;
             var ordered = new List<RadioChannelUI.RadioChannel>(s.numbers.Count);
@@ -181,9 +191,12 @@ namespace AirDefenderCoop.Replication
                 if (!byNumber.TryGetValue(n, out var c))
                 {
                     c = new RadioChannelUI.RadioChannel { channelNumber = n, enabled = false, registeredAtUnscaled = Time.unscaledTime };
+                    // Like RegisterChannel: the channel's ASMA history starts now, not with the whole log.
+                    try { c.CaptureAsmaHistoryBaseline(AsmaService.GetMessages()); } catch { }
                     byNumber[n] = c;
                     added = true;
                 }
+                if (i < s.roles.Count) c.role = (RadioChannelUI.ChannelRole)s.roles[i];
                 c.sortieKey = NullIfEmpty(s.keys, i); c.displayLabel = NullIfEmpty(s.labels, i);
                 c.leadCallsign = NullIfEmpty(s.leads, i); c.wingmanCallsign = NullIfEmpty(s.wings, i);
                 c.leadContactId = NullIfEmpty(s.leadIds, i); c.wingContactId = NullIfEmpty(s.wingIds, i);
@@ -205,7 +218,12 @@ namespace AirDefenderCoop.Replication
             if (ui.activeChannel != null && !keep.Contains(ui.activeChannel)) ui.activeChannel = null;
             if (ui.activeChannel == null && ordered.Count > 0) ui.ActivateChannel(ordered[0], userInitiated: false);
             foreach (var c in ordered) c.enabled = c == ui.activeChannel;
+            if (membershipChanged) foreach (var c in ordered) c.MembershipVersion++;
+            if (added || membershipChanged) ui._displayContactsDirty = true;
+            // Like RegisterChannel: visible AND useGUILayout. With useGUILayout false Unity skips the panel's
+            // Layout event and every GUILayout call in the ACTIVE COMMS drawer throws on Repaint (empty drawer).
             if (added) RadioChannelUI.s_panelVisible = true;
+            if (RadioChannelUI.s_panelVisible && !ui.useGUILayout) ui.useGUILayout = true;
             LogChannelCount("applied", ordered.Count);
         }
 

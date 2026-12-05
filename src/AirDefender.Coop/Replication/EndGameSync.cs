@@ -142,6 +142,7 @@ namespace AirDefenderCoop.Replication
             svc.victoryAchieved = victory;
             if (!victory) svc.armageddonTriggered = true;
             svc.CacheDestroyedFeatures();
+            if (victory) { try { GameplayMusicCues.ResetForLoad(); } catch { } }  // TriggerVictory does this since 27172987
             svc.ShowEndGameUI(victory);
             CoopLog.Info($"End of game shown: {(victory ? "victory" : "defeat")}");
         }

@@ -84,6 +84,9 @@ namespace AirDefenderCoop.Replication
             new Entry { Key = "ChinookFlights", Capture = PanelMirrors.CaptureChinook, Apply = PanelMirrors.ApplyChinook },
             // Restored interceptors register channels locally on the client too.
             new Entry { Key = "RadioChannels", Capture = PanelMirrors.CaptureRadio, Apply = PanelMirrors.ApplyRadio, Reapply = true },
+            // 27172987 (game 0.9.0)
+            new Entry { Key = "Weather", Capture = WeatherMirror.Capture, Apply = WeatherMirror.Apply },
+            new Entry { Key = "RadarWeather", Capture = WeatherMirror.CaptureRadar, Apply = WeatherMirror.ApplyRadar, Reapply = true },
         };
 
         private static float _next;
@@ -93,7 +96,7 @@ namespace AirDefenderCoop.Replication
         {
             CoopSession.Register(MsgType.CustomGlobal, OnGlobal);
             Bootstrap.WorldSync.PartnerContactsReported += (_, __) => { foreach (var e in Entries) e.LastSent = null; };
-            Bootstrap.WorldSync.ClientWorldLoaded += () => { foreach (var e in Entries) e.LastReceived = null; };
+            Bootstrap.WorldSync.ClientWorldLoaded += () => { foreach (var e in Entries) e.LastReceived = null; WeatherMirror.ClientWorldLoaded(); };
         }
 
         public static void ClientTick()

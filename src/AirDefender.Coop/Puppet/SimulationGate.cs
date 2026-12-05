@@ -40,6 +40,9 @@ namespace AirDefenderCoop.Puppet
             "HistoricalLaunchScheduler", "IdoDayOneManager", "IdoIfrTrafficSpawner", "IdoVfrTrafficSpawner",
             "RadarDeceptiveJammingInjector", "RigHelicopterShuttleSpawner", "ScenarioDirector", "ScenarioRunner",
             "TrgSortieController", "NuclearDetonationWatcher",
+            // 27172987: NADOC weapons-hot authority (classifies tracks, scores), survival scramble (awards PP,
+            // destroys objects), TR1 binocular reports from host-only state.
+            "StrategicWeaponsHotCoordinator", "SurvivalScrambleService", "RadarSiteBinocularsCoordinator",
         };
 
         /// <summary>Owners of TickManager callbacks that simulate rather than present.</summary>

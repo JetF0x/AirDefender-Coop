@@ -26,12 +26,29 @@ namespace AirDefenderCoop.Patches
             return !CommandRouter.Route("SetTimeScale", w => w.F32(scale));
         }
 
-        // The game pauses itself when its window loses focus. In co-op that would pause everyone
-        // whenever any player alt-tabs (a client's pause is routed to the host), so only the
-        // resume half runs while co-op is on.
-        [HarmonyPatch(typeof(TimeControlsUI), nameof(TimeControlsUI.HandleFocusChanged))]
+        // The game pauses itself (FocusPauseGate) and its audio when its window loses focus in
+        // exclusive full screen. In co-op that would pause everyone whenever any player alt-tabs, so
+        // the policy every one of those checks asks says "keep running" while co-op is on. The
+        // no-argument overload is the one the game calls; the two-argument one is pure.
+        [HarmonyPatch(typeof(BackgroundRunPolicy), nameof(BackgroundRunPolicy.PausesWhenUnfocused), new System.Type[0])]
+        [HarmonyPostfix]
+        private static void NoFocusPauseInCoop(ref bool __result)
+        {
+            if (CoopSession.Mode != CoopMode.Offline) __result = false;
+        }
+
+        // 0.9.0 MAINT snags: AssetAllocationPanel rolls them itself before the routed launch. The
+        // single-aircraft roll is routed (the host rolls); a formation roll is skipped on clients
+        // (all requested aircraft serviceable) so a client never grounds aircraft on its own dice.
+        [HarmonyPatch(typeof(AirDefender.Failures.LaunchUnserviceabilityService), nameof(AirDefender.Failures.LaunchUnserviceabilityService.EvaluateFormationLaunch))]
         [HarmonyPrefix]
-        private static bool NoFocusPauseInCoop(bool hasFocus) => hasFocus || CoopSession.Mode == CoopMode.Offline;
+        private static bool NoClientFormationSnags(int requestedCount, System.Collections.Generic.List<int> unserviceableIndices, ref int __result)
+        {
+            if (!ClientGate.PuppetActive) return true;
+            unserviceableIndices?.Clear();
+            __result = requestedCount;
+            return false;
+        }
 
         // Operator identification from any UI (ID bar, radial menu, flight-plan popup, ASMA).
         // The host performs the full identification (classification, wave propagation, scoring);
@@ -74,7 +91,15 @@ namespace AirDefenderCoop.Patches
 
         internal static void RegisterCommands()
         {
-            CommandRouter.Register("SetTimeScale", r => TimeSync.ApplyTimeScale(r.F32()));
+            CommandRouter.Register("SetTimeScale", r =>
+            {
+                float s = r.F32();
+                // Host is in its Watch Briefing (world held): taking the watch restores the held speed,
+                // so remember the client's request for then instead of running under the briefing.
+                var wb = WatchBriefingUI.instance;
+                if (WatchBriefingUI.HoldsSimulation && wb != null) { if (s > 0.001f) wb.heldTimeScale = s; return; }
+                TimeSync.ApplyTimeScale(s);
+            });
             CommandRouter.Register("Identify", r => HostIdentify(r.Str(), r.Str(), r.Color()));
         }
 

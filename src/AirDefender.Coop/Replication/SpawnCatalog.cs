@@ -153,16 +153,11 @@ namespace AirDefenderCoop.Replication
                     return true;
                 case Kind.Vfr:
                 {
-                    // A VFR flight is only a contact once it has an OrbitMover (its takeoff mover is
-                    // not one). The game restores a flight that is still flying out to its orbit as a
-                    // fresh takeoff sortie, which on a puppet never becomes a contact; take the orbit
-                    // branch instead and let field sync set the mover's real transit state.
+                    // Since 27172987 TakeoffTurnMover is a contact too (it registers in Configure), so the
+                    // game's own takeoff branch works on a puppet; 0.2.2 forced the orbit branch here,
+                    // which now loses the flight (component sync swaps the OrbitMover for a TakeoffTurnMover
+                    // that never registers).
                     var st = JsonUtility.FromJson<GSM.VFRAircraftState>(json);
-                    if (st != null && !st.isInOrbit)
-                    {
-                        st.isInOrbit = true;
-                        if (!(st.orbitRadiusMiles > 0f)) st.orbitRadiusMiles = 1f;
-                    }
                     GSM.RestoreVFRAircraft(new List<GSM.VFRAircraftState> { st });
                     return true;
                 }
@@ -238,7 +233,7 @@ namespace AirDefenderCoop.Replication
                 if (!string.IsNullOrEmpty(m.aamSubtype) && Enum.TryParse(m.aamSubtype, out FriendlyMissileType t)) type = t;
                 mover.Configure(m.missileId ?? "AAM_RESTORED", m.startPosition, m.targetPosition, m.speedKnots,
                     m.maxRangeNm > 0f ? m.maxRangeNm : 100f, m.targetContactId, m.shooterContactId, m.isEnemyMissile,
-                    m.hitProbability > 0f ? m.hitProbability : 1f, type);
+                    m.hitProbability > 0f ? m.hitProbability : 1f, type, isSaveReplay: true);  // 27172987: like the game's load path, so a replayed enemy missile doesn't retask the target's interceptors
                 mover.transform.position = m.position;
                 if (m.hasEnemyMarker && mover.GetComponent<EnemyMarker>() == null) go.AddComponent<EnemyMarker>();
                 mover.RestoreTerminationState(m.terminationNotified, m.hitRegistered, m.terminationReason ?? "", m.prevTargetPosition, m.hasPrevTargetPos);

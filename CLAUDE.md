@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A BepInEx 5 / HarmonyX plugin (`netstandard2.1`, C#) that adds online co-op (default 4 players, configurable 2–16) to the Unity game Air Defender. The repo lives **inside the game install**: `GameDir` (see `Directory.Build.props`) defaults to the parent folder, and the build references the game's `Air Defender_Data\Managed` and `BepInEx\core` DLLs from there. `README.md` holds the user-facing feature list, architecture table, measured results and known limitations.
 
-Don't read or copy from the sibling `Air Defender Modded*` folders (earlier mod attempts). Derive everything from this install's game assemblies. `_decomp/AirDefender/` is a decompiled copy of the game code for reference. It is git-ignored and must never be committed.
+Don't read or copy from the sibling `Air Defender Modded*` folders (earlier mod attempts). Derive everything from this install's game assemblies. `_decomp/AirDefender-<buildid>/` holds decompiled copies of the game code for reference (currently `AirDefender-27172987`; `AirDefender-26140834` and `_decomp/AirDefender/` (25378621) are older builds). It is git-ignored and must never be committed.
 
 ## Commands (PowerShell 7, Windows)
 
@@ -16,7 +16,7 @@ pwsh scripts/install.ps1    # copy plugin into ../BepInEx/plugins/AirDefenderCoo
 pwsh scripts/package.ps1    # build + artifacts/AirDefenderCoop-<version>.zip (BepInEx + plugin + installer)
 ```
 
-- `lib/AirDefender.dll` is a **publicized** copy of the game assembly made by `tools/Publicizer` (Mono.Cecil). Every type, method and field is made public so the mod can call private game members directly. It is used only at compile time; the real game DLL loads at runtime. `build.ps1` regenerates it whenever the game DLL is newer, so a game update means you rebuild and then fix whatever broke.
+- `lib/AirDefender.dll` is a **publicized** copy of the game assembly made by `tools/Publicizer` (Mono.Cecil). Every type, method and field is made public so the mod can call private game members directly. It is used only at compile time; the real game DLL loads at runtime. `build.ps1` regenerates it whenever the game DLL's hash changes, so a game update means you rebuild and then fix whatever broke.
 - There are no unit tests. To verify a change, run real game instances over loopback:
 
 ```
