@@ -142,6 +142,12 @@ namespace AirDefenderCoop.Replication
 
         // ---------------------------------------------------------------- ASMA
 
+        /// <summary>
+        /// Host: a line being posted on behalf of this client, who already has it on its own console. The
+        /// text filter can't be relied on for that: StartPostNow rewrites contact names from the local picture.
+        /// </summary>
+        internal static ulong AsmaSkipPeer;
+
         private static string AsmaKey(AsmaMessage m) => "asma|" + m.header + "|" + m.body;
 
         private static bool BeforeAsmaPost(AsmaMessage m)
@@ -151,6 +157,8 @@ namespace AirDefenderCoop.Replication
             string key = AsmaKey(m);
             if (Seen(RecentRemote, key)) { Deduped++; return false; }
             Mark(RecentLocal, key);
+            // A tasking line written by this player's AWACS / Nimrod map selector: everyone should see it.
+            Patches.SupportSelectorPatches.ShareTaskingLine(m);
             return true;
         }
 
@@ -161,7 +169,7 @@ namespace AirDefenderCoop.Replication
             // postfix still runs, so only forward what the host's console really shows.
             if (AsmaService._impl is AsmaServiceImpl hostImpl && hostImpl.messages.LastIndexOf(m) < 0) return;
             AsmaForwarded++;
-            CoopSession.Send(MsgType.GameEvent, w =>
+            Action<NetWriter> write = w =>
             {
                 w.U8((byte)Kind.Asma);
                 w.Str(m.messageId);
@@ -184,7 +192,10 @@ namespace AirDefenderCoop.Replication
                     w.Str(p.WatchId); w.Str(p.ReportId); w.Str(p.RevisionId); w.Str(p.PreviousRevisionId ?? ""); w.Str(p.TemplateId);
                     w.I32((int)p.Facts); w.Bool(p.SourceAsAtUtcTicks.HasValue); w.I64(p.SourceAsAtUtcTicks ?? 0L); w.Bool(p.Retracted);
                 }
-            });
+            };
+            if (AsmaSkipPeer == 0) { CoopSession.Send(MsgType.GameEvent, write); return; }
+            foreach (var peer in CoopSession.PeerIds)
+                if (peer != AsmaSkipPeer) CoopSession.SendTo(peer, MsgType.GameEvent, write);
         }
 
         private static void ApplyAsma(NetReader r)

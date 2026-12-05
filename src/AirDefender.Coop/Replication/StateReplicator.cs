@@ -114,6 +114,25 @@ namespace AirDefenderCoop.Replication
             }
         }
 
+        /// <summary>
+        /// Host: send this contact's changed fields right now. Used before replying to a blocking routed
+        /// call on an entity, so the caller's puppet already shows what the call did (for example an
+        /// AWACS leaving its Parked phase) when the game's UI code carries on.
+        /// </summary>
+        public static void HostFlushEntity(object entity)
+        {
+            if (!_primed || !Bootstrap.WorldSync.PartnerWorldReady) return;
+            var go = entity as GameObject ?? (entity as Component)?.gameObject;
+            if (go == null) return;
+            var c = go.GetComponent<IContact>();
+            if (c == null || EntityReplicator.IsLocalAuthority(c)) return;
+            string id;
+            try { id = c.ContactId; } catch { return; }
+            if (string.IsNullOrEmpty(id) || !EntityReplicator.HostHasSpawned(id)) return;
+            try { SendEntity(id, go); }
+            catch (Exception e) { CoopLog.Warn($"state flush {id}: {e.Message}"); }
+        }
+
         private static void PruneEntities()
         {
             Seen.Clear();

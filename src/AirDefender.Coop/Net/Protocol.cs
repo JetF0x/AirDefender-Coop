@@ -3,7 +3,7 @@ namespace AirDefenderCoop.Net
     /// <summary>Wire protocol version. Bump whenever any message layout changes.</summary>
     public static class Protocol
     {
-        public const int Version = 5;
+        public const int Version = 6;
     }
 
     public enum MsgType : ushort

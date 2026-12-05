@@ -17,7 +17,7 @@ New game content the mod doesn't know about yet (new simulation types, contact t
 
 ## 1. Baseline (the build the mod works on)
 
-Recorded by `scripts/snapshot-game-baseline.ps1` in `_baseline/27172987/` (git-ignored; it holds a copy of the game's `Managed` folder, the file hashes, `env.json` and `refdump.txt`). Recorded 2026-12-05 with mod 0.3.0. The check uses the newest baseline by `env.json` `snapshotUtc`. The older ones, `_baseline/26140834/` and `_baseline/25378621/`, are kept for reference.
+Recorded by `scripts/snapshot-game-baseline.ps1` in `_baseline/27172987/` (git-ignored; it holds a copy of the game's `Managed` folder, the file hashes, `env.json` and `refdump.txt`). Recorded 2026-12-05, re-recorded with mod 0.3.1. The check uses the newest baseline by `env.json` `snapshotUtc`. The older ones, `_baseline/26140834/` and `_baseline/25378621/`, are kept for reference.
 
 `manifest.json` holds only the size and SHA256 of every game file. Every symbol check comes from `tools/RefDump`, which the check re-runs on both builds with the current mod source, so `refdump.txt` in the baseline is only for reference.
 
@@ -31,9 +31,9 @@ Recorded by `scripts/snapshot-game-baseline.ps1` in `_baseline/27172987/` (git-i
 | BepInEx / Doorstop / HarmonyX | 5.4.23.5 / 4.5.0 / 2.9.0 |
 | Steamworks.NET | 2025.162.1 (SDK 1.62, `steam_api64.dll` 09.60.44.10) |
 | Save schema | `CurrentNamedSaveSchemaVersion = 3`, `CurrentParkedAssetStateSchemaVersion = 1` |
-| Startup log counts | `SimulationGate: 72 frame methods gated, 9 tick owners`, `Scoring guards: 29`, `Command routes: 99` (mod 0.3.0) |
+| Startup log counts | `SimulationGate: 72 frame methods gated, 9 tick owners`, `Scoring guards: 29`, `Command routes: 102` (mod 0.3.1) |
 | Game assemblies | `AirDefender.dll` (all the game code the mod's runtime lookups see) and `AirDefender.Utils.dll` (`ManagedTick`/`SessionReset`/`TickCadence` attributes, `HudScaleService`, `SessionSeedService`, `KeyInputService`, ...) |
-| Mod | v0.3.0, `Protocol.Version` 5 |
+| Mod | v0.3.1, `Protocol.Version` 6 |
 | Decompile | `_decomp/AirDefender-27172987/` (ilspycmd 11.1.0.9782), with `AirDefender.Utils.dll` in `_asm/AirDefender.Utils/`. **Keep it**: the next check diffs against it. `_decomp/AirDefender-26140834/` and `_decomp/AirDefender/` (25378621) are older. |
 
 ---|---|
@@ -320,6 +320,7 @@ Unless the row says "explicit `Type[]`", these patches specify no argument types
 | LifecyclePatches | `TopRightMenuUI.PauseGameForMenu()` (27172987) | prefix: skipped on a puppet client | — |
 | LifecyclePatches | `FrontEndAutosaveService."Update"` (**string**, 27172987) | prefix: skipped on a connected client and in sandbox | — |
 | LifecyclePatches | `VfrLocalSortieController.ResumeRestoredOrbit` (27172987) | postfix: `StopAllCoroutines()` on a connected client (stops the `LoiterThenRtb` despawn timer) | `__instance` |
+| SupportSelectorPatches | `AwacsTargetSelector."Update"`, `NimrodSigintSelector."Update"` (**strings**, private; 0.3.1) | prefix + finalizer: count the time a selector's click handler runs | — |
 | WeatherMirror | `Weather.WeatherEngine.PostColourLineIfDue`, `RaiseRadioCallIfDue`; `TrPopupHost.NotifyTrackCreated` (27172987) | prefix: skipped on a puppet client (the host's lines and calls are forwarded) | — |
 | PresentationSync | `GameplayMusicCues.NotifyAllClear()`, `NotifyStrategicThreatImminent()` (27172987) | postfix | — |
 | SandboxPatches | `UnityEngine.PlayerPrefs` Set/Get/HasKey/DeleteKey/DeleteAll/Save (explicit `Type[]`) | prefix | `key, value, defaultValue, __result` |
@@ -377,13 +378,13 @@ Not guarded on purpose: `SetScores`, `Reset*`, `Restore*`, `SetImplementation`. 
 
 **How methods are looked up.** Names use `nameof`, so a rename is a compile error.
 - Entries with no argument types use `AccessTools.Method(type, name)`. A new overload is ambiguous and disables co-op, or silently picks the zero-parameter overload.
-- ★ marks entries pinned with an explicit `Type[]`. If one of those methods changes its parameter types, the log shows `Route: T.M not found` and that route does nothing (the slot stays, so the count stays 99).
+- ★ marks entries pinned with an explicit `Type[]`. If one of those methods changes its parameter types, the log shows `Route: T.M not found` and that route does nothing (the slot stays, so the count stays 102).
 - A parameter that `ArgCodec` can't encode logs `Route: T.M has unsupported parameter p:T`.
 - **An `out` parameter of a value type** (`out bool`, `out int`) makes HarmonyX fail with `Route: could not patch T.M: IL Compile Error`. Reserve the slot and route what the method calls instead (id 93).
 
-**Blocking.** A route blocks (waits one round trip) when the method has a non-void return or a by-ref parameter. Ids 19 and 46 are forced.
+**Blocking.** A route blocks (waits one round trip) when the method has a non-void return or a by-ref parameter. Ids 19, 65, 67 and 101 are forced blocking; 46, 95 and 96 are forced non-blocking. Before the host replies to a blocking call it sends (0.3.1): a spawn for every contact the call created, returned or not (it compares the contact list before and after, which is what makes the void `SpawnMilitaryAsset` usable), and, for a call on an entity, that entity's changed fields (`StateReplicator.HostFlushEntity`). So when the game's UI code carries on, the caller's puppet already shows the result. Changing a route's blocking flag changes the protocol: bump `Protocol.Version`.
 
-**Instance targets.** Instance methods find their target by contact id. For UI and selector components (`AssetsWindowUI`, `AirfieldClickHandler`, `AwacsTargetSelector`, `NimrodSigintSelector`, `TankerLaunchSelector`, `RadarStation`), they use the **scene GameObject name** with `GameObject.Find`. Renamed scene objects break this silently; the decompile won't show it.
+**Instance targets.** Instance methods find their target by contact id. For UI components that exist once on every PC (`AssetsWindowUI`, `AirfieldClickHandler`, `RadarStation`), they use the **scene GameObject name** with `GameObject.Find`. An object that exists only on the clicking player's PC (a selector created per click) can't be a route target. Renamed scene objects break this silently; the decompile won't show it.
 
 | Id | Method | Parameters | B |
 |---|---|---|---|
@@ -394,9 +395,8 @@ Not guarded on purpose: `SetScores`, `Reset*`, `Restore*`, `SetImplementation`. 
 | 17–22 | `Bootstrapper.` SpawnInterceptorAtBase, SpawnInterceptorAtBaseUnarmedOk, SpawnMilitaryAsset (forced blocking), TryRelocateStationedInterceptor, TryRelocateStationedInterceptorPair, TryRelocateSupportAsset | | all |
 | 23 | `AssetsWindowUI.TryLaunchInterceptorPair` | string, string, string, out QRAInterceptorMover | B |
 | 24–25 | `AirfieldClickHandler.` TryLaunchInterceptorPairForEngage, TryLaunchInterceptorPairForIdentify | string, string, out QRAInterceptorMover | B |
-| 26 | `AwacsTargetSelector.SpawnAwacsForTask` | string, string → AwacsMover | B |
-| 27 | `NimrodSigintSelector.SpawnNimrodForTask` | string, string → NimrodSigintMover | B |
-| 28 | `TankerLaunchSelector.LaunchTanker` | Vector3 | |
+| 26–27 | `AwacsTargetSelector.SpawnAwacsForTask`, `NimrodSigintSelector.SpawnNimrodForTask`: **reserved** since 0.3.1. The selector object exists only on the clicking player's PC, so the host could never resolve it. They run locally: they pick the parked aircraft at the base or call the routed `Bootstrapper.SpawnMilitaryAsset` (id 19). See *Map selectors* below. | | |
+| 28 | `TankerLaunchSelector.LaunchTanker` | Vector3. **Dead code**: nothing calls `TankerLaunchSelector.StartFromAsset` in 25378621–27172987, so the selector never opens. If a build revives it, it needs its own command (it reads the instance field `source`). | |
 | 29 | `CAPPairService.LaunchCAPPair` ★ | string, Vector3, string | B |
 | 30 | `CAPPairService.LaunchCAPPair` ★ | string, string, Vector3, string | B |
 | 31 | `CAPPairService.TryAssignExistingCapGroup` | QRAInterceptorMover, string, Vector3 | B |
@@ -419,8 +419,8 @@ Not guarded on purpose: `SetScores`, `Reset*`, `Restore*`, `SetImplementation`. 
 | 59 | `QRAInterceptorMover.SetTakeoffSlot` ★ | float | |
 | 60 | `QRAInterceptorMover.SetTakeoffSlot` ★ | float, bool | |
 | 61–62 | `QRAInterceptorMover.` SetFormationSlot(int, int, float), SetPairAsLeader(QRAInterceptorMover) | | |
-| 63–66 | `AwacsMover.` RequestRefuel, SetRadarEnabled(bool), SetLoiterAt(Vector3), ReturnToBase(Vector3, string, bool) | | |
-| 67–69 | `NimrodSigintMover.` SetLoiterAt, RequestRefuel, ReturnToBase(Vector3, string, bool) | | |
+| 63–66 | `AwacsMover.` RequestRefuel, SetRadarEnabled(bool), SetLoiterAt(Vector3) (forced blocking since 0.3.1), ReturnToBase(Vector3, string, bool) | | 65 |
+| 67–69 | `NimrodSigintMover.` SetLoiterAt (forced blocking since 0.3.1), RequestRefuel, ReturnToBase(Vector3, string, bool) | | 67 |
 | 70–71 | `OrbitMover.` SetAsTanker(bool), SetTankerModelType(string) | | |
 | 72 | `OrbitMover.ReturnToBase` ★ | Vector3, bool | |
 | 73 | `OrbitMover.ReturnToBase` ★ | Vector3, string, bool | |
@@ -440,8 +440,18 @@ Not guarded on purpose: `SetScores`, `Reset*`, `Restore*`, `SetImplementation`. 
 | 96 | `SurvivalScrambleService.TriggerSurvivalScramble` (27172987; the feature is switched off in 0.9.0) | forced non-blocking | |
 | 97 | `Failures.LaunchUnserviceabilityService.EvaluateSingleAircraftDeparture` (27172987, MAINT snag roll for a single launch) | | B |
 | 98 | `QRAInterceptorMover.TryRejoinPreviousMate` (27172987) | → bool | B |
+| 99–100 | `AwacsMover`, `NimrodSigintMover` `.TryPrepareParkedLaunch` (0.3.1; ground refuel from base fuel before a launch) | out string → bool | B |
+| 101 | `AwacsMover.Configure` ★ (0.3.1; "support ops against a track"; forced blocking) | string, string | B |
 
-**Not routed on purpose (27172987):** `LaunchUnserviceabilityService.EvaluateFormationLaunch` (skipped on clients instead, see [5.2](#52-harmony-patches-patchescs)); `AwacsMover.Configure` and `TryPrepareParkedLaunch` (only reached through already-routed launches). Routes 26–28 (selector instances found by GameObject name) don't resolve on the host and never have; they predate 27172987.
+**Not routed on purpose (27172987):** `LaunchUnserviceabilityService.EvaluateFormationLaunch` (skipped on clients instead, see [5.2](#52-harmony-patches-patchescs)).
+
+**Map selectors (0.3.1).** `AwacsTargetSelector` and `NimrodSigintSelector` are created per click by `StartSelection(mover)` / `StartDeferredSelection(base, type)` (ASSETS, airfield, ACTIVE OPS and track popups) and handle the next map click in their private `Update`. On a client that code runs unchanged; each thing it changes is a blocking route:
+1. deferred mode: `SpawnAwacsForTask` / `SpawnNimrodForTask` (local) → `Bootstrapper.SpawnMilitaryAsset` (19), then it looks for the new mover in `AwacsMover.GetAllActive()` / `NimrodSigintMover.GetAllNimrods()`;
+2. `TryPrepareParkedLaunch(out error)` (99/100);
+3. a click on a track → `AwacsMover.Configure(id, trackId)` (101); a click on the map → `SetLoiterAt` (65/67);
+4. the selector then reads `IsParkedAtBase` to see whether the launch was accepted (hence blocking + state flush), draws its orbit marker and posts `AWACS LOITER` / `AWACS TASKED` / `SIGINT TASKED` on its own console.
+
+`Patches/SupportSelectorPatches.cs` marks the time a selector's `Update` runs; an Advisory line posted then is sent to the host (command `SupportTaskingLine`), which posts it with `AsmaService.PostSortie` for everyone except the sender (`PresentationSync.AsmaSkipPeer`; the text filter can't be used because `StartPostNow` rewrites contact names). Watch the `il-hash` of both selectors' `Update` and of `SpawnAwacsForTask`/`SpawnNimrodForTask`: a new state-changing call there needs a route. The orbit marker and the support-launch voice stay local to the clicking player.
 
 The TRG routes are called from `AssetMissionTargetSelector.TryCommitTrg`. The out `TrgSortieController` comes back as its GameObject name and usually resolves to null on the client; the caller only uses the bool.
 
@@ -611,6 +621,7 @@ The four marker strings must match the game's `GameSaveManager.IsEmbeddedParkedA
 | `UI/PartnerOverlay.cs` | `HookManager.GetAll()`, `TrackManager.GetTrackTransform`, `SfxService.PlaySelectTick/PlayMessageBeep`, `Camera.main` with the map on z = 0 |
 | `Diagnostics/WorldDigest.cs` | Compares: timeline seconds and timescale; contact positions (excluding satellites, tolerance 3 units); `TrackManager.ForEachActiveTrack`, `GetSerialForContact`, `GetIdentifierForContact`; tension, performance and public scores; remaining **F3** count per base (private `Bootstrapper.EnsureManifestEntriesCache`, `s_manifestEntriesByBase`, `GetRemainingCountForBaseAndType`). Its once-per-contact `far:` diagnostic reads `ContactRegistry._contactsList`/`_idByContact`. It does **not** compare fuel, weapons, casualties, campaign state or track role/callsign. |
 | `Diagnostics/AutoTest.cs` | Private `LoginScreenUI` members `instance`, `selectedRole`, `selectedAor`, `DoLogin`, `StartNewGame`, `startupSoundCompleted`; `PlayerProfileManager.Profiles/SelectProfile`; `SfxService.StopStartupSound`; `Bootstrapper.SpawnInterceptorAtBase`, `EnsureManifestEntriesCache`, `s_manifestEntriesByBase`, `GetRemainingCountForBaseAndType`; `QRAInterceptorMover.AssignIdentTask`; `TrackManager.contactToTrack`; `TimeControlsUI.SetTimeScale`; identifier strings `"P"`, `"A"`, `"U"`, `"F"`, contact prefix `"IFR"`, asset `"F3"`. Since 27172987 every script runs `TakeWatchStep()` (`WatchBriefingUI.TakeTheWatch`) after each login and each host-world wait, because the Watch Briefing holds `Time.timeScale` at 0 after every login or load. |
+| `Diagnostics/AutoTest.Support.cs` (0.3.1: `host-support`, `client-support`) | Opens the game's selectors (`AwacsTargetSelector.StartDeferredSelection/StartSelection/IsActiveNow/CancelSelection`, private `instance`, `IsPointerOverBlockingUi`, `FindNearestTrackAtMouse`; the Nimrod equivalents) and fakes the map click with test-only postfixes on `MouseInputService.GetButtonDown`, `Position` and `PositionV3` (`AirDefender.Utils.dll`). Reads `AwacsMover.phase`, `hasExplicitLoiter`, `enemyContactId`, `lastOrderType`; `NimrodSigintMover.phase`, `IsParkedAtBase`; `Bootstrapper.ManifestEntry.assetName` (types containing `awacs`/`sentry`/`nimrod`); ASMA headers `AWACS LOITER`, `AWACS TASKED`, `SIGINT TASKED`. |
 | `Diagnostics/AutoTest.Events.cs` (0.2.2: `host-events`, `client-events`, `solo-qra`) | `QRAQuickLaunchService` `s_pendingOrProcessingTargets`, `s_targetsLaunched`, `s_pendingLaunchInfoByTarget`, `TryGetPendingLaunchEta`, private `SetPendingLaunchEta`, `IsLaunchPendingOrCommittedForTarget`, `LaunchForContact`, `LaunchForContactAuto`; `QRALaunchOptionsUI.IsVisible/Hide`; `GameTimeline.GetTimelineSecondsFloat`; `NuclearBlastEffect.Spawn`; `FriendlyLossFeedback.OnFriendlyShotDown(string, string)`; `SfxService.PlayConventionalExplosion`; `ArmageddonGameEndService.TriggerVictory`; `ArmageddonEndGameUI.isVisible/currentState/ContinuePlaying`; `HerculesSupplyService.TryDispatchCustom/GetActiveFlights/GetFlightStatusForUi`; `TrackManager.GetTrackTransform`; `AdTrainingAreaCatalog.Areas`, `AdTrainingArea.DeepestPoint/Label`; `TrgSortieService.TryLaunchFromBase`; the TRG radio channel found by its label prefix `"TRG "` (game: `"TRG " + AreaLabel` in `TrgSortieService`). |
 
 ### 5.10 Session and Steam (`Session/*.cs`, `Net/SteamTransport.cs`)
@@ -663,7 +674,7 @@ The app id `3985030` is hard-coded in `install.ps1` (`steam_appid.txt`), `packag
 Air Defender Co-op <ver> on Unity <unity>, game <fingerprint>
 SimulationGate: 72 frame methods gated, 9 tick owners     <- new expected value = refdump "SimulationGate TOTAL"
 Scoring guards: 29                                        <- refdump "TOTAL guarded"
-Command routes: 99                                        <- number of MethodRouter.Add + Reserve lines; stays 99 even when routes fail
+Command routes: 102                                       <- number of MethodRouter.Add + Reserve lines; stays 102 even when routes fail
 ```
 
 There are **141 normal** HarmonyX warnings (71 gated types × 3 frame method names − 72 that exist) of the form `AccessTools.DeclaredMethod: Could not find method for type AirDefender.X and name LateUpdate|FixedUpdate`. They come from SimulationGate trying every frame method on every type.
@@ -712,6 +723,15 @@ These already exist on build 25378621. They are not caused by an update; they're
 ---
 
 ## 9. Update history
+
+### Mod 0.3.1 (`Protocol.Version` 6), same game build 27172987
+
+AWACS and Nimrod launches and tasking from the map selectors now work for clients (they only ever worked for the host: routes 26–27 targeted an object that exists only on the clicking PC). See *Map selectors* in [5.4](#54-command-routes-commandsroutelistcs-methodroutercs).
+- Routes 26–27 reserved; 65 and 67 forced blocking; new 99–101. 102 routes.
+- Blocking replies now carry the spawns of everything the call created and the changed state of the entity it acted on. This applies to every blocking route.
+- The selector's tasking line is shared through the host. Clicking a track with the AWACS selector ("support ops against track") was never routed before either.
+- `TankerLaunchSelector` (route 28) turned out to be dead code in every build seen.
+- Test: `run-local-test.ps1 -HostScript host-support -ClientScript client-support -Seconds 170` (also with `-Clients 2 -JoinStagger 20`): AWACS to a loiter point, AWACS against a track, Nimrod; aircraft reached Transit at the same positions on host and client; each console showed each line once per launch.
 
 ### 26140834 → 27172987 (game v0.9.0; mod 0.3.0, `Protocol.Version` 5)
 

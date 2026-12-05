@@ -245,6 +245,9 @@ namespace AirDefenderCoop.Commands
                 return;
             }
 
+            // Contacts the call creates without returning them (Bootstrapper.SpawnMilitaryAsset is void) must
+            // also exist on the caller before it reads the result.
+            HashSet<string> before = route.Blocking ? ContactIds() : null;
             object ret = null;
             try
             {
@@ -276,7 +279,10 @@ namespace AirDefenderCoop.Commands
             if (route.Method.ReturnType != typeof(void)) Note(route.Method.ReturnType, ret);
             for (int i = 0; i < route.Params.Length; i++)
                 if (route.Params[i].ParameterType.IsByRef) Note(route.Params[i].ParameterType.GetElementType(), args[i]);
+            foreach (var cid in ContactIds()) if (!before.Contains(cid) && !created.Contains(cid)) created.Add(cid);
             if (created.Count > 0) EntityReplicator.HostEnsureSpawned(created);
+            // ...and the entity it acted on must show the outcome (its new phase, fuel, task).
+            if (route.Instance == InstanceKind.Entity) StateReplicator.HostFlushEntity(inst);
 
             Reply(req, true, null, w =>
             {
@@ -284,6 +290,17 @@ namespace AirDefenderCoop.Commands
                 for (int i = 0; i < route.Params.Length; i++)
                     if (route.Params[i].ParameterType.IsByRef) ArgCodec.Write(w, route.Params[i].ParameterType, args[i]);
             });
+        }
+
+        private static HashSet<string> ContactIds()
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var c in ContactRegistry.GetContactsListSnapshot())
+            {
+                if (c == null || EntityReplicator.IsLocalAuthority(c)) continue;
+                try { string id = c.ContactId; if (!string.IsNullOrEmpty(id)) ids.Add(id); } catch { }
+            }
+            return ids;
         }
 
         private static void Reply(int req, bool ok, string err, Action<NetWriter> body)

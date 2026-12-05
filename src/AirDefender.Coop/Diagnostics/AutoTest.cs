@@ -91,6 +91,16 @@ namespace AirDefenderCoop.Diagnostics
                 case "client-events":
                     AddClientEventChecks();
                     break;
+                case "client-support":
+                    AddClientSupportChecks();
+                    break;
+                case "host-support":
+                    _steps.Add(new Step { Name = "start new UK game", Run = StartNewGame, Delay = 1f });
+                    _steps.Add(new Step { Name = "wait for login", Ready = PlayerSession.IsLoggedIn, Delay = 5f }); _steps.Add(TakeWatchStep());
+                    _steps.Add(new Step { Name = "wait for partner world", Ready = () => Bootstrap.WorldSync.PartnerWorldReady, Delay = 2f });
+                    _steps.Add(new Step { Name = "speed x5", Run = () => SetSpeed(5f) });
+                    AddHostSupportSteps();
+                    break;
                 case "solo-qra":
                     // Single player (no co-op): how the game's own QRA launch sequence progresses.
                     _steps.Add(new Step { Name = "start new UK game", Run = StartNewGame, Delay = 1f });

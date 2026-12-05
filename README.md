@@ -6,7 +6,7 @@ hosts; up to three Steam friends join with normal Steam invites, and everyone wo
 air picture**: identifying tracks, scrambling QRA, tasking fighters, tankers and AWACS, and running
 the battle together. The player limit is a host setting (default 4, up to 16).
 
-> **Status: v0.3.0, early test build, for game build 27172987 (game v0.9.0).** Two PCs have connected over Steam peer-to-peer (v0.1.0).
+> **Status: v0.3.1, early test build, for game build 27172987 (game v0.9.0).** Two PCs have connected over Steam peer-to-peer (v0.1.0).
 > Sessions with more than two players have only been tested locally, with several game instances on
 > one PC over loopback. Expect rough edges. See [Known limitations](#known-limitations).
 
@@ -34,6 +34,7 @@ game. This repository contains **no game files**.
   - QRA launches and tasking (identify, engage, escort, RTB, refuel, speed mode)
   - launching from bases and redeploying
   - CAP pairs; AWACS, Nimrod and tanker tasking (including the 0.9.0 RTB and refuel orders)
+  - launching an AWACS or Nimrod from a base by clicking the map, and tasking an AWACS against a track
   - four-ship split and rejoin, NADOC warning shots, Link 11 for all airborne AWACS
   - air combat training (TRG) sorties
   - Hercules and Chinook supply
@@ -115,7 +116,7 @@ host forwards cursors and pings between them.
 | State | `StateReplicator.cs`, `FieldCodec.cs`, `GlobalTargets.cs`, `CustomGlobals.cs` | Reflection-based per-field delta sync of every game component on every aircraft, plus global services (scoring, base stocks, casualties, campaign, radar stations, track serials, base inventory) |
 | Tracks | `TrackSync.cs`, `RadarHitSync.cs` | Ground radar sweeps run locally on both sides, so tracks move in step with each player's own sweep. Track labels are host-authoritative. Non-ground hits (Link 11, datalinks, missiles, jamming) are forwarded. |
 | Time | `TimeSync.cs` | The host owns speed, pause and the operational timeline |
-| Commands | `Commands/` | 96 game methods plus identification, speed and ASMA-option commands are routed from clients to the host, which runs them in arrival order. Calls that return a result block for one round trip so the game's UI continues with the host's real outcome (e.g. a freshly launched fighter); the result goes back to the caller only. |
+| Commands | `Commands/` | 97 game methods plus identification, speed and ASMA-option commands are routed from clients to the host, which runs them in arrival order. Calls that return a result block for one round trip so the game's UI continues with the host's real outcome (e.g. a freshly launched fighter); the result goes back to the caller only. |
 | Presentation | `PresentationSync.cs`, `EndGameSync.cs`, `PanelMirrors.cs`, `UI/` | ASMA, voice and alert forwarding; sounds and banners from the host's simulation, nuclear blasts, music cues; the end-of-game debrief; mirrored panel data (pending QRA, supply flights, radio channels); F9 panel; player overlay |
 | Diagnostics | `Diagnostics/` | Per-process logs, a host-vs-client world digest every 5 s on every client, scripted autotests, entity dumps (Ctrl+F10) |
 
