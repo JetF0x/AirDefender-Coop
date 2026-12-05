@@ -101,11 +101,13 @@ namespace AirDefenderCoop.Replication
                 try { go.AddComponent(t); }
                 catch (Exception e) { CoopLog.Warn($"Clone {id}: cannot add {t.Name}: {e.Message}"); }
             }
-            // Give contact components their id before they wake up.
+            // Give contact components their id before they wake up: a "contactId" field, or the
+            // backing field of a ContactId auto-property (RadarCircleMover).
+            const System.Reflection.BindingFlags inst = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
             foreach (var comp in go.GetComponents<MonoBehaviour>())
             {
                 if (!(comp is IContact)) continue;
-                var f = comp.GetType().GetField("contactId", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+                var f = comp.GetType().GetField("contactId", inst) ?? comp.GetType().GetField("<ContactId>k__BackingField", inst);
                 if (f != null && f.FieldType == typeof(string)) f.SetValue(comp, id);
             }
             go.SetActive(true);
@@ -150,8 +152,15 @@ namespace AirDefenderCoop.Replication
                     GSM.RestoreCivilianAircraft(new List<GSM.CivilianAircraftState> { JsonUtility.FromJson<GSM.CivilianAircraftState>(json) });
                     return true;
                 case Kind.Vfr:
-                    GSM.RestoreVFRAircraft(new List<GSM.VFRAircraftState> { JsonUtility.FromJson<GSM.VFRAircraftState>(json) });
+                {
+                    // Since 27172987 TakeoffTurnMover is a contact too (it registers in Configure), so the
+                    // game's own takeoff branch works on a puppet; 0.2.2 forced the orbit branch here,
+                    // which now loses the flight (component sync swaps the OrbitMover for a TakeoffTurnMover
+                    // that never registers).
+                    var st = JsonUtility.FromJson<GSM.VFRAircraftState>(json);
+                    GSM.RestoreVFRAircraft(new List<GSM.VFRAircraftState> { st });
                     return true;
+                }
                 case Kind.Enemy:
                     GSM.RestoreActiveEnemies(new List<EnemyAircraftController.SavedState> { JsonUtility.FromJson<EnemyAircraftController.SavedState>(json) });
                     return true;
@@ -159,7 +168,9 @@ namespace AirDefenderCoop.Replication
                     GSM.RestoreActiveInterceptors(new List<GSM.ActiveInterceptorState> { JsonUtility.FromJson<GSM.ActiveInterceptorState>(json) });
                     return true;
                 case Kind.CapAnchor:
+                    // Mirrors GameSaveManager.RestoreCAPAnchors: keep the host's "CAP n" label.
                     var cap = JsonUtility.FromJson<GSM.CAPAnchorState>(json);
+                    CapNumberRegistry.ClaimFromSave(cap.contactId, cap.capNumber);
                     return GSM.EnsureCapAnchorExists(cap.contactId, cap.position);
                 case Kind.Missile:
                     return RestoreMissile(JsonUtility.FromJson<GSM.InFlightMissileState>(json));
@@ -222,7 +233,7 @@ namespace AirDefenderCoop.Replication
                 if (!string.IsNullOrEmpty(m.aamSubtype) && Enum.TryParse(m.aamSubtype, out FriendlyMissileType t)) type = t;
                 mover.Configure(m.missileId ?? "AAM_RESTORED", m.startPosition, m.targetPosition, m.speedKnots,
                     m.maxRangeNm > 0f ? m.maxRangeNm : 100f, m.targetContactId, m.shooterContactId, m.isEnemyMissile,
-                    m.hitProbability > 0f ? m.hitProbability : 1f, type);
+                    m.hitProbability > 0f ? m.hitProbability : 1f, type, isSaveReplay: true);  // 27172987: like the game's load path, so a replayed enemy missile doesn't retask the target's interceptors
                 mover.transform.position = m.position;
                 if (m.hasEnemyMarker && mover.GetComponent<EnemyMarker>() == null) go.AddComponent<EnemyMarker>();
                 mover.RestoreTerminationState(m.terminationNotified, m.hitRegistered, m.terminationReason ?? "", m.prevTargetPosition, m.hasPrevTargetPos);

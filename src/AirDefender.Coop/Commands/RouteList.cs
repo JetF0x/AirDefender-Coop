@@ -15,8 +15,10 @@ namespace AirDefenderCoop.Commands
         {
             var t = typeof(QRAQuickLaunchService);
             // --- QRA launches and tasking
-            MethodRouter.Add(h, t, nameof(QRAQuickLaunchService.LaunchForTrack));
-            MethodRouter.Add(h, t, nameof(QRAQuickLaunchService.LaunchForContact));
+            // LaunchForTrack/LaunchForContact only open the QRA launch-options dialog, which belongs on
+            // the clicking player's screen; the launch it ends in (LaunchWithOptions/Auto) is routed.
+            MethodRouter.Reserve(nameof(QRAQuickLaunchService.LaunchForTrack));
+            MethodRouter.Reserve(nameof(QRAQuickLaunchService.LaunchForContact));
             MethodRouter.Add(h, t, nameof(QRAQuickLaunchService.LaunchWithOptions));
             MethodRouter.Add(h, t, nameof(QRAQuickLaunchService.LaunchForContactAuto));
             MethodRouter.Add(h, t, nameof(QRAQuickLaunchService.IssueTaskToLaunchGroup));
@@ -45,8 +47,13 @@ namespace AirDefenderCoop.Commands
             MethodRouter.Add(h, typeof(AssetsWindowUI), nameof(AssetsWindowUI.TryLaunchInterceptorPair));
             MethodRouter.Add(h, typeof(AirfieldClickHandler), nameof(AirfieldClickHandler.TryLaunchInterceptorPairForEngage));
             MethodRouter.Add(h, typeof(AirfieldClickHandler), nameof(AirfieldClickHandler.TryLaunchInterceptorPairForIdentify));
-            MethodRouter.Add(h, typeof(AwacsTargetSelector), nameof(AwacsTargetSelector.SpawnAwacsForTask));
-            MethodRouter.Add(h, typeof(NimrodSigintSelector), nameof(NimrodSigintSelector.SpawnNimrodForTask));
+            // 26-27 reserved (0.3.1): the selector object exists only on the clicking player's PC, so the host could
+            // never run these. They only pick the parked aircraft at a base or call the routed
+            // Bootstrapper.SpawnMilitaryAsset, so they run locally; the selector's tasking calls are routed
+            // (SetLoiterAt, and 99-101 below).
+            MethodRouter.Reserve(nameof(AwacsTargetSelector.SpawnAwacsForTask));
+            MethodRouter.Reserve(nameof(NimrodSigintSelector.SpawnNimrodForTask));
+            // 28: TankerLaunchSelector is dead code (nothing calls StartFromAsset in 25378621..27172987).
             MethodRouter.Add(h, typeof(TankerLaunchSelector), nameof(TankerLaunchSelector.LaunchTanker));
 
             // --- CAP, support, logistics
@@ -95,9 +102,10 @@ namespace AirDefenderCoop.Commands
 
             MethodRouter.Add(h, typeof(AwacsMover), nameof(AwacsMover.RequestRefuel));
             MethodRouter.Add(h, typeof(AwacsMover), nameof(AwacsMover.SetRadarEnabled));
-            MethodRouter.Add(h, typeof(AwacsMover), nameof(AwacsMover.SetLoiterAt));
+            // Blocking (0.3.1): the selector checks IsParkedAtBase right after to see whether the launch was accepted.
+            MethodRouter.Add(h, typeof(AwacsMover), nameof(AwacsMover.SetLoiterAt), blocking: true);
             MethodRouter.Add(h, typeof(AwacsMover), nameof(AwacsMover.ReturnToBase));
-            MethodRouter.Add(h, typeof(NimrodSigintMover), nameof(NimrodSigintMover.SetLoiterAt));
+            MethodRouter.Add(h, typeof(NimrodSigintMover), nameof(NimrodSigintMover.SetLoiterAt), blocking: true);
             MethodRouter.Add(h, typeof(NimrodSigintMover), nameof(NimrodSigintMover.RequestRefuel));
             MethodRouter.Add(h, typeof(NimrodSigintMover), nameof(NimrodSigintMover.ReturnToBase));
             MethodRouter.Add(h, typeof(OrbitMover), nameof(OrbitMover.SetAsTanker));
@@ -115,6 +123,35 @@ namespace AirDefenderCoop.Commands
             MethodRouter.Add(h, tk, nameof(TankerTrackMover.ReturnToBase), new[] { typeof(Vector3), typeof(string), typeof(bool) });
             MethodRouter.Add(h, tk, nameof(TankerTrackMover.ReturnToBase), new[] { typeof(Vector3), typeof(bool) });
             MethodRouter.Add(h, typeof(AircraftAltitudeManager), nameof(AircraftAltitudeManager.SetTargetAltitude));
+
+            // --- Air combat training (TRG) sorties
+            MethodRouter.Add(h, typeof(TrgSortieService), nameof(TrgSortieService.TryStart));
+            MethodRouter.Add(h, typeof(TrgSortieService), nameof(TrgSortieService.TryLaunchFromBase));
+
+            // --- 27172987 (game 0.9.0): the new panels call these instead of the routed ReturnToBase/RequestRefuel,
+            // plus new player actions. Instance targets are contacts (resolved by contact id).
+            MethodRouter.Add(h, typeof(AwacsMover), nameof(AwacsMover.OrderReturnToBase));                 // 86 (Vector3, string)
+            MethodRouter.Add(h, typeof(NimrodSigintMover), nameof(NimrodSigintMover.OrderReturnToBase));   // 87 (Vector3, string)
+            MethodRouter.Add(h, typeof(TankerTrackMover), nameof(TankerTrackMover.OrderReturnToBase));     // 88 (Vector3, string)
+            MethodRouter.Add(h, typeof(AwacsMover), nameof(AwacsMover.TryRequestRefuel));                  // 89 B
+            MethodRouter.Add(h, typeof(NimrodSigintMover), nameof(NimrodSigintMover.TryRequestRefuel));    // 90 B
+            MethodRouter.Add(h, t, nameof(QRAQuickLaunchService.IssueWarningShotsToLaunchGroup));          // 91 B (NADOC warning shots)
+            MethodRouter.Add(h, t, nameof(QRAQuickLaunchService.TrySplitFourShip));                        // 92 B
+            // 93: TryRejoinSplitFourShipOrMate(..., out bool) can't be patched with __args (HarmonyX IL compile error on an
+            // out value type). It only reads replicated pairing state and then calls 94 or TryRejoinPreviousMate (98),
+            // so it runs locally and its two effects are routed.
+            MethodRouter.Reserve(nameof(QRAQuickLaunchService.TryRejoinSplitFourShipOrMate));               // 93 reserved
+            MethodRouter.Add(h, t, nameof(QRAQuickLaunchService.TryRejoinSplitFourShip));                  // 94 B
+            MethodRouter.Add(h, typeof(DatalinkL11Manager), nameof(DatalinkL11Manager.SetAllAirborneAwacsLink11), blocking: false); // 95 (callers ignore the bool)
+            MethodRouter.Add(h, typeof(SurvivalScrambleService), nameof(SurvivalScrambleService.TriggerSurvivalScramble), blocking: false); // 96 (feature off in 0.9.0)
+            MethodRouter.Add(h, typeof(AirDefender.Failures.LaunchUnserviceabilityService),
+                nameof(AirDefender.Failures.LaunchUnserviceabilityService.EvaluateSingleAircraftDeparture)); // 97 B (MAINT snag roll)
+            MethodRouter.Add(h, typeof(QRAInterceptorMover), nameof(QRAInterceptorMover.TryRejoinPreviousMate)); // 98 B
+
+            // --- 0.3.1: what AwacsTargetSelector / NimrodSigintSelector call when the player clicks the map
+            MethodRouter.Add(h, typeof(AwacsMover), nameof(AwacsMover.TryPrepareParkedLaunch));            // 99 B (ground refuel: base fuel)
+            MethodRouter.Add(h, typeof(NimrodSigintMover), nameof(NimrodSigintMover.TryPrepareParkedLaunch)); // 100 B
+            MethodRouter.Add(h, typeof(AwacsMover), nameof(AwacsMover.Configure), new[] { typeof(string), typeof(string) }, blocking: true); // 101 B (support ops against a track)
 
             CoopLog.Info($"Command routes: {MethodRouter.RouteCount}");
         }

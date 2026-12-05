@@ -62,7 +62,9 @@ namespace AirDefenderCoop.Replication
 
             CoopSession.Register(MsgType.EntityFields, OnEntityFields);
             CoopSession.Register(MsgType.GlobalState, OnGlobalState);
-            Bootstrap.WorldSync.PartnerContactsReported += _ => { Entities.Clear(); Globals.Clear(); _primed = true; };
+            // Someone (re)joined the world: resend everything once. Values the others already hold are
+            // simply rewritten.
+            Bootstrap.WorldSync.PartnerContactsReported += (_, __) => { Entities.Clear(); Globals.Clear(); _primed = true; };
             Bootstrap.WorldSync.HostWorldSent += () => _primed = false;
             CoopSession.PartnerLeft += _ => { Entities.Clear(); Globals.Clear(); _primed = false; };
         }
@@ -110,6 +112,25 @@ namespace AirDefenderCoop.Replication
                 _msAccum = 0;
                 _msWindowStart = Time.realtimeSinceStartup;
             }
+        }
+
+        /// <summary>
+        /// Host: send this contact's changed fields right now. Used before replying to a blocking routed
+        /// call on an entity, so the caller's puppet already shows what the call did (for example an
+        /// AWACS leaving its Parked phase) when the game's UI code carries on.
+        /// </summary>
+        public static void HostFlushEntity(object entity)
+        {
+            if (!_primed || !Bootstrap.WorldSync.PartnerWorldReady) return;
+            var go = entity as GameObject ?? (entity as Component)?.gameObject;
+            if (go == null) return;
+            var c = go.GetComponent<IContact>();
+            if (c == null || EntityReplicator.IsLocalAuthority(c)) return;
+            string id;
+            try { id = c.ContactId; } catch { return; }
+            if (string.IsNullOrEmpty(id) || !EntityReplicator.HostHasSpawned(id)) return;
+            try { SendEntity(id, go); }
+            catch (Exception e) { CoopLog.Warn($"state flush {id}: {e.Message}"); }
         }
 
         private static void PruneEntities()
