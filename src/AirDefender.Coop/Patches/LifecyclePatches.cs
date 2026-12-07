@@ -77,5 +77,77 @@ namespace AirDefenderCoop.Patches
             __result = false;
             return false;
         }
+
+        private static bool ConnectedClient => CoopSession.IsClient && CoopSession.Connected;
+
+        // 0.9.0 pause menu NEW SESSION (and the training modes) reset to the menu and auto-start a solo
+        // game, which would silently drop a client out of co-op. END SESSION still leaves on purpose.
+        [HarmonyPatch(typeof(LoginScreenUI), nameof(LoginScreenUI.StartNewSessionFromPauseMenu))]
+        [HarmonyPrefix]
+        internal static bool NoClientNewSession()
+        {
+            if (!ConnectedClient || ClientGate.InAllowedScope) return true;
+            Ui.CoopToast.Show("Only the host can start a new session. END SESSION leaves the co-op game.");
+            try { TopRightMenuUI.Close(); } catch { }
+            return false;
+        }
+
+        // QUIT TO DESKTOP (Ctrl+Q) saves first; client and sandbox saves are refused, which would cancel the quit.
+        [HarmonyPatch(typeof(TopRightMenuUI), nameof(TopRightMenuUI.TryExit))]
+        [HarmonyPrefix]
+        private static bool QuitWithoutSave(ref bool __result)
+        {
+            if (!(ConnectedClient || CoopConfig.Sandbox)) return true;
+            var ui = TopRightMenuUI.instance;
+            __result = ui != null && ui.isActiveAndEnabled && (ui._desktopQuit.IsPending || ui._desktopQuit.Queue());
+            return false;
+        }
+
+        // Watch Briefing (0.9.0): every LoadFromPath, including the co-op world join, opens it and stops the
+        // clock until the player takes the watch. The host owns time, so on a client it is information only.
+        [HarmonyPatch(typeof(WatchBriefingUI), nameof(WatchBriefingUI.Hold))]
+        [HarmonyPrefix]
+        private static bool NoClientBriefingHold() => !ConnectedClient;
+
+        // Re-sent worlds (host load, resync) and scripted runs: close it straight away.
+        [HarmonyPatch(typeof(WatchBriefingUI), nameof(WatchBriefingUI.Open))]
+        [HarmonyPostfix]
+        private static void AutoTakeWatch()
+        {
+            if (ConnectedClient && (WorldSync.WorldGeneration > 1 || Diagnostics.AutoTest.Active))
+                WatchBriefingUI.TakeTheWatch();
+        }
+
+        // A client's ESC menu must not stop its local clock (TimeSync would fight it every half second).
+        [HarmonyPatch(typeof(TopRightMenuUI), nameof(TopRightMenuUI.PauseGameForMenu))]
+        [HarmonyPrefix]
+        private static bool NoClientMenuPause() => !ClientGate.PuppetActive;
+
+        // Automatic saves (FrontEndAutosaveService -> BeginDeferredSave) bypass SaveAs. Off in 0.9.0, but a
+        // client must never write the shared world into the player's saves.
+        [HarmonyPatch(typeof(FrontEndAutosaveService), "Update")]
+        [HarmonyPrefix]
+        private static bool NoClientAutosave() => !ConnectedClient && !CoopConfig.Sandbox;
+
+        // RestoreVFRAircraft's orbit branch starts VfrLocalSortieController.LoiterThenRtb, a coroutine that sends
+        // the flight home and destroys it after a random time. Coroutines aren't gated: on clients the host's
+        // despawn and field sync own that.
+        [HarmonyPatch(typeof(VfrLocalSortieController), nameof(VfrLocalSortieController.ResumeRestoredOrbit))]
+        [HarmonyPostfix]
+        private static void NoClientVfrLoiterTimer(VfrLocalSortieController __instance)
+        {
+            if (ConnectedClient && __instance != null) __instance.StopAllCoroutines();
+        }
+
+        // Pause-menu mode buttons (Combat Ready, Instant Action, Trade Training, Basic Training) go through an
+        // explicit interface implementation, found by name suffix.
+        [HarmonyPatch]
+        private static class StartModePatch
+        {
+            private static System.Reflection.MethodBase TargetMethod() =>
+                AccessTools.FirstMethod(typeof(TopRightMenuUI), m => m.Name.EndsWith("IFrontEndConsoleHost.StartMode"));
+
+            private static bool Prefix() => NoClientNewSession();
+        }
     }
 }
