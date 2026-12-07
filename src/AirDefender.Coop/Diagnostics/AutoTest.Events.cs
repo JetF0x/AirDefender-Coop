@@ -161,6 +161,36 @@ namespace AirDefenderCoop.Diagnostics
                 },
             });
 
+            // A desk selected on the client (TR, TC, IDO, FA, MC) must survive the channel mirror, which
+            // re-applies the host's sortie channels every 2 s.
+            RadioChannelUI.RadioChannel before = null, desk = null;
+            _steps.Add(new Step
+            {
+                Name = "client selects the Master Controller desk", Timeout = 20f,
+                Ready = () => RadioChannelUI.instance != null && RadioChannelUI.instance.deskChannels.Count > 0,
+                Run = () =>
+                {
+                    var ui = RadioChannelUI.instance;
+                    before = ui.activeChannel;
+                    string mc = OpsRoomDeskRouting.ChannelKey("MC1");
+                    desk = ui.deskChannels.FirstOrDefault(d => d.sortieKey == mc && OpsRoomDeskRouting.IsSelectable(d.sortieKey))
+                        ?? ui.deskChannels.First(d => OpsRoomDeskRouting.IsSelectable(d.sortieKey));
+                    ui.ActivateChannel(desk);
+                    CoopLog.Info($"[AUTOTEST] desk {desk.leadCallsign} selected (was channel {(before != null ? before.channelNumber.ToString() : "none")}, {ui.channels.Count} sortie channels)");
+                },
+            });
+            _steps.Add(new Step
+            {
+                Name = "desk still selected", Delay = 6f,
+                Run = () =>
+                {
+                    var ui = RadioChannelUI.instance;
+                    Report(ui.activeChannel == desk && desk.enabled && ui.channels.Count > 0 && ui.channels.All(c => !c.enabled),
+                        $"desk {desk.leadCallsign} stays selected on the client while {ui.channels.Count} sortie channels are mirrored (active: {(ui.activeChannel == desk ? "desk" : ui.activeChannel?.displayLabel ?? "channel " + ui.activeChannel?.channelNumber)})");
+                    if (before != null && ui.channels.Contains(before)) ui.ActivateChannel(before, userInitiated: false);
+                },
+            });
+
             _steps.Add(new Step { Name = "client panel state", Run = () => DumpPanelState("client") });
 
             // Host-side events, counted as they arrive.

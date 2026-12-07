@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A BepInEx 5 / HarmonyX plugin (`netstandard2.1`, C#) that adds online co-op (default 4 players, configurable 2–16) to the Unity game Air Defender. The repo lives **inside the game install**: `GameDir` (see `Directory.Build.props`) defaults to the parent folder, and the build references the game's `Air Defender_Data\Managed` and `BepInEx\core` DLLs from there. `README.md` holds the user-facing feature list, architecture table, measured results and known limitations.
 
-Don't read or copy from the sibling `Air Defender Modded*` folders (earlier mod attempts). Derive everything from this install's game assemblies. `_decomp/AirDefender-<buildid>/` holds decompiled copies of the game code for reference (currently `AirDefender-27172987`; `AirDefender-26140834` and `_decomp/AirDefender/` (25378621) are older builds). It is git-ignored and must never be committed.
+Don't read or copy from the sibling `Air Defender Modded*` folders (earlier mod attempts). Derive everything from this install's game assemblies. `_decomp/AirDefender-<buildid>/` holds decompiled copies of the game code for reference (currently `AirDefender-27196948`; `AirDefender-27172987`, `AirDefender-26140834` and `_decomp/AirDefender/` (25378621) are older builds). It is git-ignored and must never be committed.
 
 ## Commands (PowerShell 7, Windows)
 

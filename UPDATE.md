@@ -17,38 +17,24 @@ New game content the mod doesn't know about yet (new simulation types, contact t
 
 ## 1. Baseline (the build the mod works on)
 
-Recorded by `scripts/snapshot-game-baseline.ps1` in `_baseline/27172987/` (git-ignored; it holds a copy of the game's `Managed` folder, the file hashes, `env.json` and `refdump.txt`). Recorded 2026-12-05, re-recorded with mod 0.3.1. The check uses the newest baseline by `env.json` `snapshotUtc`. The older ones, `_baseline/26140834/` and `_baseline/25378621/`, are kept for reference.
+Recorded by `scripts/snapshot-game-baseline.ps1` in `_baseline/27196948/` (git-ignored; it holds a copy of the game's `Managed` folder, the file hashes, `env.json` and `refdump.txt`). Recorded 2026-12-07 with mod 0.3.2. The check uses the newest baseline by `env.json` `snapshotUtc`. The older ones (`_baseline/27172987/`, `26140834/`, `25378621/`) are kept for reference.
 
 `manifest.json` holds only the size and SHA256 of every game file. Every symbol check comes from `tools/RefDump`, which the check re-runs on both builds with the current mod source, so `refdump.txt` in the baseline is only for reference.
 
 | Item | Value |
 |---|---|
-| Steam build id | **27172987** (game v0.9.0 "Major Winter Update", 2026-12-05; manifest 2513754757726460431); previous 26140834, 25378621 |
-| `AirDefender.dll` | 7,975,424 bytes, SHA256 `F3665DC9DBB5106805D4C5A1A935E67EB4CEC5879476E1D4FB15F548CD9F60C5` |
-| Handshake fingerprint (first 12 hex digits of the `AirDefender.dll` MVID) | `fb11bbcc0866` |
+| Steam build id | **27196948** (v0.9.0 hotfix, 2026-12-07; manifest 2469138914273483296); previous 27172987 (v0.9.0 "Major Winter Update"), 26140834, 25378621 |
+| `AirDefender.dll` | 7,984,128 bytes, SHA256 `BF679F5B03890ABBF499DE56C8B2348CC3AB3D6E4EF40D55AA302E2A1DB67868` |
+| Handshake fingerprint (first 12 hex digits of the `AirDefender.dll` MVID) | `150e137fa029` |
 | Unity | 6000.4.0f1 (8cf496087c8f), **Mono** (`MonoBleedingEdge`; no `GameAssembly.dll`) |
-| `boot.config` build-guid | `809d363595894e3086896497564487c7` |
+| `boot.config` build-guid | `8572174bf3cd4d5cb6e546528d263594` |
 | BepInEx / Doorstop / HarmonyX | 5.4.23.5 / 4.5.0 / 2.9.0 |
 | Steamworks.NET | 2025.162.1 (SDK 1.62, `steam_api64.dll` 09.60.44.10) |
 | Save schema | `CurrentNamedSaveSchemaVersion = 3`, `CurrentParkedAssetStateSchemaVersion = 1` |
-| Startup log counts | `SimulationGate: 72 frame methods gated, 9 tick owners`, `Scoring guards: 29`, `Command routes: 102` (mod 0.3.1) |
+| Startup log counts | `SimulationGate: 72 frame methods gated, 9 tick owners`, `Scoring guards: 29`, `Command routes: 102` (mod 0.3.2) |
 | Game assemblies | `AirDefender.dll` (all the game code the mod's runtime lookups see) and `AirDefender.Utils.dll` (`ManagedTick`/`SessionReset`/`TickCadence` attributes, `HudScaleService`, `SessionSeedService`, `KeyInputService`, ...) |
-| Mod | v0.3.1, `Protocol.Version` 6 |
-| Decompile | `_decomp/AirDefender-27172987/` (ilspycmd 11.1.0.9782), with `AirDefender.Utils.dll` in `_asm/AirDefender.Utils/`. **Keep it**: the next check diffs against it. `_decomp/AirDefender-26140834/` and `_decomp/AirDefender/` (25378621) are older. |
-
----|---|
-| Steam build id | **26140834** (depot 3985031, manifest 9057839742714295892); previous 25378621 |
-| `AirDefender.dll` | 4,327,424 bytes, SHA256 `D24AB2EEC72BE8006EC7086F17D89EE45B38502312DE350644537DC7EB8A9338` |
-| Handshake fingerprint (first 12 hex digits of the `AirDefender.dll` MVID) | `00fa7a643121` |
-| Unity | 6000.4.0f1 (8cf496087c8f), **Mono** (`MonoBleedingEdge`; no `GameAssembly.dll`) |
-| `boot.config` build-guid | `30ffacce65b74eef9bbfd6dfeb63c2df` |
-| BepInEx / Doorstop / HarmonyX | 5.4.23.5 / 4.5.0 / 2.9.0 |
-| Steamworks.NET | 2025.162.1 (SDK 1.62, `steam_api64.dll` 09.60.44.10) |
-| Save schema | `CurrentNamedSaveSchemaVersion = 3`, `CurrentParkedAssetStateSchemaVersion = 1` |
-| Startup log counts | `SimulationGate: 69 frame methods gated, 9 tick owners`, `Scoring guards: 29`, `Command routes: 86` (mod 0.2.2) |
-| Game assemblies | `AirDefender.dll` (all the game code the mod's runtime lookups see) and `AirDefender.Utils.dll` (26 types: `ManagedTick`/`SessionReset`/`TickCadence` attributes, `HudScaleService`, `SessionSeedService`, `KeyInputService`, ...) |
-| Mod | v0.2.2, `Protocol.Version` 4 |
-| Decompile | `_decomp/AirDefender-26140834/` (ilspycmd 11.1.0.9782), with `AirDefender.Utils.dll` in `_asm/AirDefender.Utils/` inside it. Recorded in the baseline's `env.json`. **Keep it**: the next check diffs against it. `_decomp/AirDefender/` is the 25378621 decompile. |
+| Mod | v0.3.2, `Protocol.Version` 6 |
+| Decompile | `_decomp/AirDefender-27196948/` (ilspycmd 11.1.0.9782), with `AirDefender.Utils.dll` in `_asm/AirDefender.Utils/`. **Keep it**: the next check diffs against it. `_decomp/AirDefender-27172987/`, `-26140834/` and `_decomp/AirDefender/` (25378621) are older. |
 
 ---
 
@@ -93,7 +79,7 @@ The findings also flag: a queued Steam update (INFO), new or removed non-framewo
 
 The Steam install (`steamapps\common\Air Defender`) updates. **`Air Defender Coop` stays on the old build** until the mod is fixed.
 
-1. **Before the update (once): already done for 27172987.** `pwsh scripts/snapshot-game-baseline.ps1`.
+1. **Before the update (once): already done for 27196948.** `pwsh scripts/snapshot-game-baseline.ps1`.
 2. **Wait for Steam to finish.** The Library must show no pending update, and `steamapps\appmanifest_3985030.acf` must have `buildid` = the new build and `StateFlags` 4. While Steam is still downloading or committing, the install folder can hold a mix of old and new files; the check refuses to run then, and warns if the update is queued but not yet started.
 3. **Don't play co-op from the Steam install yet.** It also has BepInEx and the plugin installed. After the update, that plugin loads against the new game: patches may fail (co-op is switched off, the game still runs), or string lookups may silently break. To play the game unmodded in the meantime, rename `Air Defender\BepInEx\plugins\AirDefenderCoop`, or delete `winhttp.dll` there.
 4. **Run the check:**
@@ -151,7 +137,7 @@ The Steam install (`steamapps\common\Air Defender`) updates. **`Air Defender Coo
 
 **Watchlist commands.** Run these in Git Bash from `CoopMod` after the check has made the new decompile. They cover what the report doesn't flag on its own.
 ```bash
-OLD=_decomp/AirDefender-27172987/AirDefender   # the current baseline
+OLD=_decomp/AirDefender-27196948/AirDefender   # the current baseline
 NEW=_decomp/AirDefender-<newid>/AirDefender
 # 1. New files grouped by name prefix (feature clusters)
 diff -rq $OLD $NEW | grep '^Only in' | sed 's/.*: //' | sed -E 's/^([A-Z][a-z]+[A-Z]?[a-z]*).*/\1/' | sort | uniq -c | sort -rn | head -30
@@ -221,7 +207,7 @@ The report lists lines that are new in this build. Last update this list held 6 
 ## 5. Reference inventory
 
 Paths:
-- `D` = the decompile folder: `_decomp/AirDefender-27172987/AirDefender/` for the current build, `_decomp/AirDefender-<id>/AirDefender/` for the new one. `AirDefender.Utils.dll` is in `_decomp/AirDefender-<id>/_asm/AirDefender.Utils/`.
+- `D` = the decompile folder: `_decomp/AirDefender-27196948/AirDefender/` for the current build, `_decomp/AirDefender-<id>/AirDefender/` for the new one. `AirDefender.Utils.dll` is in `_decomp/AirDefender-<id>/_asm/AirDefender.Utils/`.
 - Game types live in `D/<Type>.cs`, except `D/../AirDefender.Failures/FailureManager.cs` and `D/../AirDefender.SaveLoad.Storage/LocalFileStorage.cs`.
 - Mod paths are under `src/AirDefender.Coop/`.
 
@@ -533,7 +519,7 @@ Global state is synced field by field (`StateReplicator` + `FieldCodec`). The `f
 - `ChaffClouds` (26140834) copies the host's active slots of `ChaffCloudRegistry`: the private static `s_clouds` (`Cloud[64]`, fields `active`, `painted`, `origin`, `bornGameSeconds`) and the private `Retire(int)`. The client writes `s_clouds` directly instead of calling `Release(Vector3, Vector3, float)`, and leaves `painted` false. Clouds are released only by gated code (`callers` lists `ChaffCloudRegistry::Release <-`) (`QRADefensiveService`, `EnemyChaffService` via `AirToAirMissileMover`), but every radar paints them in `RadarPrimaryHistory.PaintChaffClouds`. Their drift uses `WindService`, which is fixed at 240° (nothing calls its setters), and the shared timeline.
 - `PendingQra` (0.2.2, re-applied, `PanelMirrors`) copies the private statics of `QRAQuickLaunchService` in place: `s_pendingOrProcessingTargets`, `s_targetsLaunched`, `s_cancelledTargets`, `s_pendingSorties` (`HashSet<string>`), `s_desiredLaunchCountByTarget`, `s_pendingSortieByTarget`, `s_launchSortieByInterceptorContact` (`Dictionary<string,…>`), and `s_pendingLaunchInfoByTarget` (struct `PendingLaunchInfo { launchAt, usesTimeline }`, rebuilt field by field, so a new game field would be zero on clients). An unscaled ETA (`launchAt` on `Time.unscaledTime`) is sent as the seconds remaining. Readers: `ActiveOperationsPanel` ("QRA Pending … T-m:ss"), `RadioChannelUI`, `IsLaunchPendingOrCommittedForTarget`.
 - `HerculesFlights` / `ChinookFlights` (0.2.2) send `ExportSaveState()` and replace the client's `Instance._activeFlights` contents. The records (`HerculesSupplyService.SupplyFlightState`, `ChinookSupplyService.ChinookFlightState`) go through `JsonUtility`, so they must stay `[Serializable]` with public fields (`mirror-schemas`). They don't use `ImportSaveState`: that also purges flight contacts and calls `Bootstrapper.RegisterDynamicHolding` each time. Readers: `GetActiveFlights`, `GetFlightStatusForUi`, `TryGetOriginBaseForContactId`.
-- `RadioChannels` (0.2.2, re-applied) mirrors `RadioChannelUI.instance`: `channels` (`RadioChannel` fields `channelNumber, sortieKey, displayLabel, leadCallsign, wingmanCallsign, leadContactId, wingContactId`, and since 27172987 `role`; a new channel gets `CaptureAsmaHistoryBaseline()`; `enabled` and `registeredAtUnscaled` are set locally), `channelBySortie`, `channelByContact`. Each player keeps their own `activeChannel` (`enabled` marks it). It uses private `EnsureExists`, `RemoveChannel`, `ActivateChannel`, `s_panelVisible` and (27172987) `useGUILayout`, which must be true whenever `s_panelVisible` is. This carries the TRG channel labels ("TRG <area>") and pending-sortie channels.
+- `RadioChannels` (0.2.2, re-applied) mirrors `RadioChannelUI.instance`: `channels` (`RadioChannel` fields `channelNumber, sortieKey, displayLabel, leadCallsign, wingmanCallsign, leadContactId, wingContactId`, and since 27172987 `role`; a new channel gets `CaptureAsmaHistoryBaseline()`; `enabled` and `registeredAtUnscaled` are set locally), `channelBySortie`, `channelByContact`. Each player keeps their own `activeChannel` (`enabled` marks it); it may be one of the local `deskChannels` or `atcCards`, which the mirror must leave selected (0.3.2). It uses private `EnsureExists`, `RemoveChannel`, `ActivateChannel`, `s_panelVisible` and (27172987) `useGUILayout`, which must be true whenever `s_panelVisible` is. This carries the TRG channel labels ("TRG <area>") and pending-sortie channels.
   - 27172987: ACTIVE COMMS also shows `deskChannels` (built locally by `EnsureDeskChannels` from `OpsRoomDeskRouting`), the three `atcCards` (needs `AtcAmbienceHost.ReceiverAvailable`) and support-crew channels (`SupportChannelRegistrar`, from tanker/AWACS/Nimrod/logistics contacts). Every `[DIGEST]` and `[STATS]` line ends with a `comms:` summary of these counts.
   - 27172987: when the contact membership of the channels changes, the client bumps `MembershipVersion` and sets `_displayContactsDirty` so the panel rebuilds its list.
 - `PendingQra` also carries `s_splitLaunchSorties` (27172987, split four-ships).
@@ -723,6 +709,22 @@ These already exist on build 25378621. They are not caused by an update; they're
 ---
 
 ## 9. Update history
+
+### 27172987 → 27196948 (v0.9.0 hotfix; mod 0.3.2, `Protocol.Version` 6)
+
+The check said **REBUILD ONLY**: 0 compile errors, no alerts, no `il-hash` change, only `AirDefender.dll` and a few asset files changed (a 0.4 MB download). 19 decompiled files differed. What changed in the game, all of it read in the diff:
+
+| Changed in the game | Co-op handling |
+|---|---|
+| Spare fighter replaces a singleton that goes U/S on start (`LaunchUnserviceabilityService.ShouldAttemptSingletonSpareReplacement`, +60 s start-up; in `QRAQuickLaunchService.ExecuteDeferredLaunch` and `CAPPairService.CollectStationedPool`, which gained an overload with `out bool singletonSpareReplaced`) | Nothing: both run inside launches the host already executes. `CollectStationedPool` is not a route. |
+| MAINT snag banners and warning sound (`PostSingleStartSnagAlert`, `PostFormationStartSnagAlert`) | Forwarded by the existing banner/sound choke points |
+| Master Controller desk (`DESK\|MC1`) is selectable; `RadioChannelUI.ActivateChannel` calls `SortieVoiceTimelineService.NotifyMasterControllerChannelActivated`; voice gating through `IsAudioChannelActive` | Local presentation. It exposed a mod bug (below). |
+| Redeploy confirmation banner, fuel "current / max (%)", auto-open FLT INFO setting (`ui_auto_open_flight_info`), ACTIVE OPS row click area, TRACK LIST aircraft filter removed | UI only |
+| `PlayerLogExporter` (copies `Player.log` to Downloads from the settings / front-end console) | Not sandboxed: it only runs on a button press and writes a new file |
+
+Mod fix found while reading the diff (it predates this build): **a desk selected on a client was reset every 2 s.** `PanelMirrors.ApplyRadio` treated any selection that isn't one of the host's sortie channels as stale and re-selected the first sortie channel. Desk channels and ATC cards are local, so they are now left selected. `client-events` checks it.
+
+The 27172987 baseline section of this file also still carried the old 26140834 table underneath; removed.
 
 ### Mod 0.3.1 (`Protocol.Version` 6), same game build 27172987
 

@@ -215,7 +215,11 @@ namespace AirDefenderCoop.Replication
             for (int i = 0; i < s.contactKeys.Count && i < s.contactNums.Count; i++)
                 if (byNumber.TryGetValue(s.contactNums[i], out var c) && keep.Contains(c)) ui.channelByContact[s.contactKeys[i]] = c;
 
-            if (ui.activeChannel != null && !keep.Contains(ui.activeChannel)) ui.activeChannel = null;
+            // The player's own selection may be a desk or an ATC card (built locally, never mirrored): leave it.
+            // Only a sortie channel the host no longer has is a stale selection.
+            var active = ui.activeChannel;
+            bool localCard = active != null && (ui.deskChannels.Contains(active) || ui.atcCards.Contains(active));
+            if (active != null && !localCard && !keep.Contains(active)) ui.activeChannel = null;
             if (ui.activeChannel == null && ordered.Count > 0) ui.ActivateChannel(ordered[0], userInitiated: false);
             foreach (var c in ordered) c.enabled = c == ui.activeChannel;
             if (membershipChanged) foreach (var c in ordered) c.MembershipVersion++;

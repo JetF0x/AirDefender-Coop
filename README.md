@@ -6,7 +6,7 @@ hosts; up to three Steam friends join with normal Steam invites, and everyone wo
 air picture**: identifying tracks, scrambling QRA, tasking fighters, tankers and AWACS, and running
 the battle together. The player limit is a host setting (default 4, up to 16).
 
-> **Status: v0.3.1, early test build, for game build 27172987 (game v0.9.0).** Two PCs have connected over Steam peer-to-peer (v0.1.0).
+> **Status: v0.3.2, early test build, for game build 27196948 (game v0.9.0 hotfix).** Two PCs have connected over Steam peer-to-peer (v0.1.0).
 > Sessions with more than two players have only been tested locally, with several game instances on
 > one PC over loopback. Expect rough edges. See [Known limitations](#known-limitations).
 
